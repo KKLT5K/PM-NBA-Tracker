@@ -132,9 +132,14 @@ async def opening_price(token):
  try:
   d=await get(C+"/prices-history",{"market":token,"interval":"max","fidelity":60})
   hist=d.get("history",[]) if isinstance(d,dict) else []
+  if not hist:
+   now=int(datetime.now(timezone.utc).timestamp())
+   d=await get(C+"/prices-history",{"market":token,"startTs":now-365*86400,"endTs":now,"fidelity":1440})
+   hist=d.get("history",[]) if isinstance(d,dict) else []
   hist=sorted((x for x in hist if x.get("p") is not None),key=lambda x:x.get("t",0))
   value=float(hist[0]["p"]) if hist else None
   OPEN_PRICE_CACHE[token]=value
+  log.info("Opening history token=%s points=%d value=%s",token[:12],len(hist),value)
   return value
  except Exception as e:
   log.debug("Opening price unavailable: %s",e)
