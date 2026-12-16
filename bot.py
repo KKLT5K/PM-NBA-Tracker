@@ -1,4 +1,6 @@
 import os,json,re,logging,asyncio,aiohttp
+from datetime import datetime,timedelta
+from zoneinfo import ZoneInfo
 from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
 from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQueryHandler,ContextTypes,filters
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
@@ -64,15 +66,44 @@ async def render(m):
  key=m["id"] or m["yes"]
  if len(key)>55:key=m["yes"][:45]
  return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
-async def start(u,c):await u.message.reply_text("🏀 PM NBA 大盘监控\n直接发送球队名查询，例如：掘金、湖人、凯尔特人。\n只显示胜负盘两队价格，不混入让分和大小分。\n点【刷新价格】实时更新。\n/today 查看当前胜负盘。")
+async def start(u,c):await u.message.reply_text("🏀 PM NBA 大盘监控\n直接发送球队名查询，例如：掘金、湖人、凯尔特人。\n发送“明天”或 /tomorrow 查看明日比赛目录。\n/today 查看当前胜负盘。\n行情只显示两队胜负价格，可点刷新按钮。")
 async def today(u,c):
  await load();lines=["🏀 当前 NBA 胜负大盘"]
  for m in MARKETS[:30]:
   a,b=team_names(m);lines.append(f"{cn(a)} vs {cn(b)}")
  await u.message.reply_text("\n".join(lines) if len(lines)>1 else "暂时没有找到 NBA 胜负盘。")
+
+async def tomorrow(u,c):
+ try:
+  day=datetime.now(ZoneInfo("America/New_York")).date()+timedelta(days=1)
+  data=await get("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",{"dates":day.strftime("%Y%m%d"),"limit":100})
+  events=data.get("events",[])
+  if not events:
+   await u.message.reply_text(f"📅 {day.strftime('%m月%d日')} 暂无已公布的 NBA 比赛。")
+   return
+  lines=[f"🏀 NBA 明日比赛（美国东部时间 {day.strftime('%m月%d日')}）",""]
+  for i,e in enumerate(events,1):
+   comp=(e.get("competitions") or [{}])[0]
+   teams=comp.get("competitors",[])
+   home=next((x for x in teams if x.get("homeAway")=="home"),teams[0] if teams else {})
+   away=next((x for x in teams if x.get("homeAway")=="away"),teams[1] if len(teams)>1 else {})
+   hn=(home.get("team") or {}).get("displayName","待定")
+   an=(away.get("team") or {}).get("displayName","待定")
+   tip=e.get("date","")
+   try:
+    t=datetime.fromisoformat(tip.replace("Z","+00:00")).astimezone(ZoneInfo("America/New_York")).strftime("%H:%M ET")
+   except:t=""
+   lines.append(f"{i}. {cn(an)} vs {cn(hn)}  {t}")
+  await u.message.reply_text("\\n".join(lines))
+ except Exception as e:
+  log.warning("tomorrow schedule failed: %s",e)
+  await u.message.reply_text("暂时无法读取明日赛程，请稍后再试。")
+
 async def search(u,c):
  raw=(u.message.text or "").strip()
  if not raw:return
+ if raw in ("明天","明日","明天比赛","明天赛程","比赛目录"):
+  await tomorrow(u,c);return
  q=alias(raw);await load();hits=[]
  for m in MARKETS:
   a,b=team_names(m)
@@ -92,6 +123,6 @@ async def shutdown(app):
 def main():
  if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
  app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
- app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today))
+ app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
  app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
 if __name__=="__main__":main()
