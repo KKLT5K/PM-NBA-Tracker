@@ -96,18 +96,24 @@ async def tomorrow(u,c):
    await u.message.reply_text(f"📅 {day.month}月{day.day}日（北京时间）暂时没有找到已上线的 NBA 胜负大盘。")
    return
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
-  lines=[f"🏀 <b>NBA 明日赛程</b>","",f"📅 <b>{day.month}月{day.day}日 {weekdays[day.weekday()]}</b>　<code>全部为北京时间</code>",""]
   ordered=sorted(games.values(),key=lambda x:x["dt"])
+  header=[f"🏀 NBA 明日赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(ordered)} 场已上线胜负大盘",""]
+  cards=[]
   for i,g in enumerate(ordered,1):
    m=g["m"]; a,b=team_names(m)
    pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
    if pb is None and pa is not None: pb=1-pa
-   lines.append(f"<b>{i:02d}　{cn(a)} vs {cn(b)}</b>")
-   lines.append(f"🕘 {g['dt'].strftime('%H:%M')} 开赛")
-   lines.append(f"🔵 {cn(a)}　<b>{fmt(pa)}</b>　　 🔴 {cn(b)}　<b>{fmt(pb)}</b>")
-   lines.append("━━━━━━━━━━━━━━")
-  lines.append("💹 价格为 Polymarket 胜负盘买入价")
-  await u.message.reply_text("\\n".join(lines),parse_mode="HTML",disable_web_page_preview=True)
+   card=[f"{i:02d}　🕘 {g['dt'].strftime('%H:%M')}",f"{cn(a)}  vs  {cn(b)}",f"🔵 {cn(a)} {fmt(pa)}　🔴 {cn(b)} {fmt(pb)}"]
+   cards.append("\n".join(card))
+  # Send six games per message for comfortable mobile reading.
+  for offset in range(0,len(cards),6):
+   part=cards[offset:offset+6]
+   body="\n\n".join(part)
+   if offset==0:
+    body="\n".join(header)+body
+   else:
+    body=f"🏀 NBA 明日赛程（续 {offset+1}-{offset+len(part)}）\n\n"+body
+   await u.message.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
   log.warning("tomorrow market schedule failed: %s",e)
   await u.message.reply_text("赛程读取失败，请稍后再试。")
