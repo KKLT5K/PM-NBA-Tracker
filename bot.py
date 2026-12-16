@@ -112,6 +112,47 @@ async def nba_cdn_schedule_source(day):
   log.warning("NBA CDN scoreboard request failed for %s: %s",day,e)
  return events
 
+async def data_nba_schedule_source(day):
+ # NBA mobile public feed: full season schedule/results, separate host from cdn.nba.com.
+ events={}
+ season=day.year if day.month>=10 else day.year-1
+ url=f"https://data.nba.com/data/10s/v2015/json/mobile_teams/nba/{season}/league/00_full_schedule.json"
+ try:
+  payload=await get(url)
+  games=[]
+  for block in payload.get("lscd",[]) or []:
+   games.extend(((block.get("mscd") or {}).get("g") or []))
+  tz=ZoneInfo("Asia/Shanghai")
+  for item in games:
+   raw=item.get("gdtutc") or item.get("gameTimeUTC") or item.get("gdt")
+   if raw:
+    try:
+     dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+     if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+     dt=dt.astimezone(tz)
+    except Exception:continue
+   else:
+    rawday=item.get("gdte")
+    if not rawday:continue
+    try:dt=datetime.fromisoformat(str(rawday)).replace(tzinfo=ZoneInfo("America/New_York")).astimezone(tz)
+    except Exception:continue
+   if dt.date()!=day:continue
+   home=item.get("hls") or {};away=item.get("vls") or {}
+   kh=team_key(" ".join(str(home.get(k,"")) for k in ("tc","tn")))
+   ka=team_key(" ".join(str(away.get(k,"")) for k in ("tc","tn")))
+   if kh not in ANIMALS or ka not in ANIMALS:continue
+   st=str(item.get("stt") or "").lower()
+   status="finished" if ("final" in st or "game over" in st) else ("inprogress" if ("progress" in st or "quarter" in st or "half" in st) else "")
+   def score_num(v):
+    try:return int(float(v))
+    except (TypeError,ValueError):return None
+   hs=score_num(home.get("s"));aws=score_num(away.get("s"))
+   events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":hs,"away_score":aws}
+  if events:log.info("data.nba.com loaded %d NBA games for Beijing date %s",len(events),day)
+ except Exception as e:
+  log.warning("data.nba.com schedule request failed for %s: %s",day,e)
+ return events
+
 async def schedule_source(day):
  cached=SCHEDULE_CACHE.get(day.isoformat())
  if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<300:return cached["events"]
@@ -158,6 +199,9 @@ async def schedule_source(day):
  if not events:
   log.warning("ESPN unavailable for Beijing date %s; trying NBA official CDN",day)
   events=await nba_cdn_schedule_source(day)
+ if not events:
+  log.warning("NBA CDN unavailable for Beijing date %s; trying data.nba.com season feed",day)
+  events=await data_nba_schedule_source(day)
  if not events and MARKETS:
   # 最后兜底：Polymarket 自身市场含有比赛双方和开赛时间，至少保证赛程可见。
   tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz)
