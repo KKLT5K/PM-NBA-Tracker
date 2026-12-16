@@ -1,7 +1,7 @@
 import os,json,re,logging,asyncio,aiohttp
 from datetime import datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
-from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
+from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup,BotCommand
 from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQueryHandler,ContextTypes,filters
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
@@ -251,7 +251,13 @@ async def refresh(u,c):
  msg,kb=await render(m);await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
 async def init(app):
  global HTTP
- HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
+ HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"})
+ await app.bot.set_my_commands([
+  BotCommand("today","查看今天 NBA 赛程"),
+  BotCommand("tomorrow","查看明天 NBA 赛程"),
+  BotCommand("help","查看机器人使用说明"),
+ ])
+ await load()
 async def shutdown(app):
  if HTTP:await HTTP.close()
 def main():
