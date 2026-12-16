@@ -162,7 +162,17 @@ def alias(s):
 async def render(m):
  a,b=team_names(m);pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
  if pb is None and pa is not None:pb=1-pa
- msg=f"🏀 **{cn(a)} vs {cn(b)}**\n\n🔵 {cn(a)}：**{fmt(pa)}**\n🔴 {cn(b)}：**{fmt(pb)}**\n\n24小时成交量：$"+f"{m['vol']:,.0f}"+f"\n流动性：$"+f"{m['liq']:,.0f}"+f"\n[打开 Polymarket 大盘](https://polymarket.com/event/{m['slug']})"
+ raw=m.get("start_at","")
+ try:
+  dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+  if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+  dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
+  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
+  date_line=f"📅 比赛时间：{dt.month}月{dt.day}日 {weekdays[dt.weekday()]} {dt.strftime('%H:%M')}（北京时间）"
+ except Exception:
+  date_line="📅 比赛时间：暂未公布"
+ animal_a=ANIMALS.get(team_key(a),"❔");animal_b=ANIMALS.get(team_key(b),"❔")
+ msg=f"🏀 **{cn(a)} vs {cn(b)}**\n\n{date_line}\n\n🔵 {animal_a} {cn(a)}：**{fmt(pa)}**\n🔴 {animal_b} {cn(b)}：**{fmt(pb)}**\n\n24小时成交量：$"+f"{m['vol']:,.0f}"+f"\n流动性：$"+f"{m['liq']:,.0f}"+f"\n[打开 Polymarket 大盘](https://polymarket.com/event/{m['slug']})"
  key=m["id"] or m["yes"]
  if len(key)>55:key=m["yes"][:45]
  return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
