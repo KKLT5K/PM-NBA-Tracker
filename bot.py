@@ -53,12 +53,9 @@ ANIMALS={"celtics":"🐕","nets":"🐐","knicks":"🐕","76ers":"🐕","raptors"
 SCHEDULE_CACHE={}
 async def schedule_source(day):
  cached=SCHEDULE_CACHE.get(day.isoformat())
- if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<900:return cached["events"]
- date=day.isoformat()
- urls=[
-  f"https://www.sofascore.com/api/v1/sport/basketball/scheduled-events/{date}",
-  f"https://www.sofascore.com/api/v1/sport/basketball/scheduled-events/{date}?_={int(datetime.now(timezone.utc).timestamp())}"
- ]
+ if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<300:return cached["events"]
+ # SofaScore 的日期接口按其赛程日期返回；中国时区比赛可能来自前一日（美国当地日期），因此合并前一日和当日，再按北京时间筛选。
+ dates=[(day-timedelta(days=1)).isoformat(),day.isoformat()]
  headers={
   "User-Agent":"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
   "Accept":"application/json, text/plain, */*",
@@ -66,12 +63,12 @@ async def schedule_source(day):
   "Origin":"https://www.sofascore.com",
   "Cache-Control":"no-cache"
  }
- last=None
- for url in urls:
+ events={};last=None
+ for date in dates:
+  url=f"https://www.sofascore.com/api/v1/sport/basketball/scheduled-events/{date}"
   try:
    async with HTTP.get(url,headers=headers) as resp:
     resp.raise_for_status();payload=await resp.json(content_type=None)
-   events={}
    for item in payload.get("events",[]):
     home=item.get("homeTeam") or {};away=item.get("awayTeam") or {}
     kh=team_key(home.get("name",""));ka=team_key(away.get("name",""))
@@ -80,15 +77,25 @@ async def schedule_source(day):
     if not stamp:continue
     dt=datetime.fromtimestamp(int(stamp),timezone.utc).astimezone(ZoneInfo("Asia/Shanghai"))
     if dt.date()!=day:continue
-    events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":str((item.get("status") or {}).get("type") or "").lower(),"home_score":(item.get("homeScore") or {}).get("current"),"away_score":(item.get("awayScore") or {}).get("current") }
-   if events:
-    SCHEDULE_CACHE[date]={"at":datetime.now(timezone.utc),"events":events}
-    log.info("SofaScore loaded %d NBA games for %s",len(events),date)
-    return events
-   last=RuntimeError("SofaScore returned no matching NBA events")
+    status_obj=item.get("status") or {}
+    status=str(status_obj.get("type") or "").lower()
+    # 只保留 NBA 比赛；SofaScore 的 NBA 赛事通常带有 tournament/category 信息。
+    tournament=item.get("tournament") or {}
+    category=tournament.get("category") or {}
+    league_text=" ".join(str(x or "") for x in (tournament.get("name"),category.get("name"))).lower()
+    if "nba" not in league_text and "nba" not in str(item.get("uniqueTournament",{}).get("name","")).lower():
+     # SofaScore 个别响应缺少赛事元数据时，保留已知 NBA 球队之间的比赛。
+     if kh not in ANIMALS or ka not in ANIMALS:continue
+    hs=(item.get("homeScore") or {}).get("current")
+    aws=(item.get("awayScore") or {}).get("current")
+    events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":hs,"away_score":aws}
   except Exception as e:
-   last=e;log.warning("SofaScore schedule request failed: %s",e)
- log.warning("SofaScore unavailable for %s; use right-hand team as home per display convention: %s",date,last)
+   last=e;log.warning("SofaScore schedule request failed for %s: %s",date,e)
+ if events:
+  SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events}
+  log.info("SofaScore loaded %d NBA games for Beijing date %s",len(events),day)
+  return events
+ log.warning("SofaScore returned no games for Beijing date %s; last error: %s",day,last)
  return {}
 
 async def load():
@@ -165,69 +172,44 @@ async def today(u,c):
 
 async def show_day(u,day_offset):
  try:
-  await load()
   tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()+timedelta(days=day_offset)
-  official=await schedule_source(day)
-  # SofaScore is the preferred source. If it blocks the cloud server, fall back to Polymarket's own matchup/time and the user's right-side-home convention.
-  for m in MARKETS:
-   raw=m.get("start_at")
-   if not raw:continue
-   try:
-    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-    dt=dt.astimezone(tz)
-   except Exception:continue
-   if dt.date()!=day:continue
-   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
-   if pair not in official:
-    official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
-  if not official:
-   await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
-   return
-  market_by_pair={}
-  for m in MARKETS:
-   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
-   pair=frozenset((ka,kb))
-   if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
-  games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
-  games.sort(key=lambda x:x["event"]["dt"])
+  games=await schedule_source(day)
   if not games:
-   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
-  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
+   await u.message.reply_text("SofaScore 暂时没有返回当天 NBA 比赛数据，请稍后再试。")
+   return
+  ordered=sorted(games.values(),key=lambda e:e["dt"])
   label="今日" if day_offset==0 else "明日"
-  header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
-  sem=asyncio.Semaphore(6)
-  async def get_prices(m):
-   if not m:return (None,None,None,None)
-   async with sem:
-    return await asyncio.gather(price(m["yes"]),price(m["no"]))
-  vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
   cards=[]
-  for i,(g,pv) in enumerate(zip(games,vals),1):
-   e=g["event"];m=g["m"];home=e["home"];away=e["away"]
-   home_txt="@"+f"{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
-   away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
-   if m:
-    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
-    price_map={ka:pv[0],kb:pv[1]}
-    h_now=price_map.get(home);a_now=price_map.get(away)
-   else:h_now=a_now=None
-   status=e.get("status","")
-   state="🏁 已结束" if status=="finished" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始")
-   score=""
-   if status=="finished" or status in ("inprogress","live"):
-    hs=e.get("home_score");ascore=e.get("away_score")
-    if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
-   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}")
+  for i,e in enumerate(ordered,1):
+   home=e["home"];away=e["away"];status=e.get("status","")
+   hs=e.get("home_score");aws=e.get("away_score")
+   finished=status=="finished"
+   live=status in ("inprogress","live")
+   state="🏁已结束" if finished else ("🔴进行中" if live else "🕘未开始")
+   if hs is not None and aws is not None and (finished or live):
+    if finished:
+     away_mark="✅" if aws>hs else ("❌" if aws<hs else "➖")
+     home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
+    else:
+     away_mark="";home_mark=""
+    away_score=f" {aws}{away_mark}"
+    home_score=f" {hs}{home_mark}"
+   else:
+    away_score="";home_score=""
+   away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}{away_score}"
+   home_txt=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}{home_score}"
+   cards.append(f"{i:02d}　{state}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt}　{home_txt}")
+  header=f"🏀 NBA {label}赛程"
   for off in range(0,len(cards),6):
    part=cards[off:off+6];body="\n\n".join(part)
-   if off==0:body="\n".join(header)+body
+   if off==0:body=header+"\n\n"+body
    else:body=f"🏀 NBA {label}赛程（续 {off+1}-{off+len(part)}）\n\n"+body
    await u.message.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
-  log.warning("day schedule failed: %s",e)
-  await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
+  log.exception("day schedule failed")
+  await u.message.reply_text("读取 SofaScore 赛程失败，请稍后再试。")
+
 async def tomorrow(u,c):
  await show_day(u,1)
 
