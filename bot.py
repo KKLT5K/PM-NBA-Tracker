@@ -94,7 +94,7 @@ async def tomorrow(u,c):
     t=datetime.fromisoformat(tip.replace("Z","+00:00")).astimezone(ZoneInfo("America/New_York")).strftime("%H:%M ET")
    except:t=""
    lines.append(f"{i}. {cn(an)} vs {cn(hn)}  {t}")
-  await u.message.reply_text("\\n".join(lines))
+  await u.message.reply_text("\n".join(lines))
  except Exception as e:
   log.warning("tomorrow schedule failed: %s",e)
   await u.message.reply_text("暂时无法读取明日赛程，请稍后再试。")
