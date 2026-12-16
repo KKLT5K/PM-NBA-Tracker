@@ -157,14 +157,14 @@ async def tomorrow(u,c):
    if ka==g["home"]:first="@"+first
    elif kb==g["home"]:second="@"+second
    else:continue
-   cards.append(f"{i:02d}　🕘 {g['dt'].strftime('%H:%M')}\\n🔵 {first} {fmt(pa)}　🔴 {second} {fmt(pb)}")
+   cards.append(f"{i:02d}　🕘 {g['dt'].strftime('%H:%M')}\n🔵 {first} {fmt(pa)}　🔴 {second} {fmt(pb)}")
   for offset in range(0,len(cards),6):
    part=cards[offset:offset+6]
-   body="\\n\\n".join(part)
+   body="\n\n".join(part)
    if offset==0:
-    body="\\n".join(header)+body
+    body="\n".join(header)+body
    else:
-    body=f"🏀 NBA 明日赛程（续 {offset+1}-{offset+len(part)}）\\n\\n"+body
+    body=f"🏀 NBA 明日赛程（续 {offset+1}-{offset+len(part)}）\n\n"+body
    await u.message.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
   log.warning("tomorrow market schedule failed: %s",e)
