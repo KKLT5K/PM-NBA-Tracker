@@ -164,8 +164,21 @@ async def show_day(u,day_offset):
   tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()+timedelta(days=day_offset)
   official=await schedule_source(day)
+  # SofaScore is the preferred source. If it blocks the cloud server, fall back to Polymarket's own matchup/time and the user's right-side-home convention.
+  for m in MARKETS:
+   raw=m.get("start_at")
+   if not raw:continue
+   try:
+    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+    dt=dt.astimezone(tz)
+   except Exception:continue
+   if dt.date()!=day:continue
+   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
+   if pair not in official:
+    official[pair]={"home":kb,"away":ka,"dt":dt,"status":"finished" if m.get("closed") else "","home_score":None,"away_score":None}
   if not official:
-   await u.message.reply_text("暂时无法从 SofaScore 读取当天赛程，请稍后再试。")
+   await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
    return
   market_by_pair={}
   for m in MARKETS:
