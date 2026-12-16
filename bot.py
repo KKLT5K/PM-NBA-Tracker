@@ -201,7 +201,7 @@ async def show_day(u,day_offset):
   async def get_prices(m):
    if not m:return (None,None,None,None)
    async with sem:
-    return await asyncio.gather(price(m["yes"]),price(m["no"]),opening_price(m["yes"]),opening_price(m["no"]))
+    return await asyncio.gather(price(m["yes"]),price(m["no"]))
   vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
   cards=[]
   for i,(g,pv) in enumerate(zip(games,vals),1):
@@ -210,16 +210,16 @@ async def show_day(u,day_offset):
    away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
    if m:
     ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
-    price_map={ka:(pv[0],pv[2]),kb:(pv[1],pv[3])}
-    h_now,h_open=price_map.get(home,(None,None));a_now,a_open=price_map.get(away,(None,None))
-   else:h_now=h_open=a_now=a_open=None
+    price_map={ka:pv[0],kb:pv[1]}
+    h_now=price_map.get(home);a_now=price_map.get(away)
+   else:h_now=a_now=None
    status=e.get("status","")
    state="🏁 已结束" if status=="finished" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始")
    score=""
    if status=="finished" or status in ("inprogress","live"):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
-   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}\n开盘：{fmt(a_open)} / {fmt(h_open)}")
+   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}")
   for off in range(0,len(cards),6):
    part=cards[off:off+6];body="\n\n".join(part)
    if off==0:body="\n".join(header)+body
