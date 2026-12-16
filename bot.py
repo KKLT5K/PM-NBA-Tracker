@@ -326,7 +326,6 @@ async def render(m):
  official_away=m.get("_official_away")
  if official_home and official_away and team_key(a)==official_home and team_key(b)==official_away:
   a,b=b,a;pa,pb=pb,pa
- if pb is None and pa is not None:pb=1-pa
  raw=m.get("start_at","")
  try:
   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
@@ -388,10 +387,6 @@ async def today(u,c):
     if m:
      a,b=team_names(m);pa,pb=market_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
-     if price_map.get(home) is None and price_map.get(away) is not None:
-      price_map[home]=1-price_map[away]
-     if price_map.get(away) is None and price_map.get(home) is not None:
-      price_map[away]=1-price_map[home]
      line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
      cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",m.get("id") or ""))
     else:
@@ -430,7 +425,6 @@ async def refresh_live(u,c):
  a,b=team_names(m)
  pa,pb=market_prices(m)
  ka,kb=team_key(a),team_key(b)
- if pb is None and pa is not None:pb=1-pa
  line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
  old=q.message.text or ""
  lines=old.split("\n")
