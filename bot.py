@@ -1,4 +1,5 @@
 import os,json,re,logging,asyncio,aiohttp
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
 from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
@@ -272,16 +273,22 @@ async def load():
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
    start_at=ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":False}
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":False,"outcome_prices":arr(m.get("outcomePrices"))}
    if market_is_ended(market):continue
    found[str(ids[0])]=market
  MARKETS=list(found.values())[:500];log.info("Loaded %d NBA winner markets (including closed)",len(MARKETS))
 
-async def price(t):
- if not t:return None
- try:
-  d=await get(C+"/price",{"token_id":t,"side":"BUY"});return float(d["price"]) if d.get("price") is not None else None
- except:return None
+def market_prices(m):
+ # Use Gamma outcomePrices, the market data exposed for Polymarket's displayed outcome prices.
+ # Read both outcomes independently; never synthesize one as 1 minus the other.
+ values=m.get("outcome_prices") or []
+ def parse(v):
+  try:
+   x=Decimal(str(v))
+   return float(x) if x.is_finite() and Decimal("0") <= x <= Decimal("1") else None
+  except (InvalidOperation, TypeError, ValueError):
+   return None
+ return (parse(values[0]) if len(values)>0 else None, parse(values[1]) if len(values)>1 else None)
 OPEN_PRICE_CACHE={}
 async def opening_price(token):
  if not token:return None
@@ -303,14 +310,17 @@ async def opening_price(token):
   OPEN_PRICE_CACHE[token]=None
   return None
 
-def fmt(p):return "—" if p is None else f"{p*100:.0f}¢"
+def fmt(p):
+ if p is None:return "—"
+ cents=(Decimal(str(p))*Decimal("100")).quantize(Decimal("1"),rounding=ROUND_HALF_UP)
+ return f"{cents}¢"
 def alias(s):
  t=s.strip().lower()
  for a in sorted(ALIASES,key=len,reverse=True):
   if a in t:return ALIASES[a]
  return t
 async def render(m):
- a,b=team_names(m);pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+ a,b=team_names(m);pa,pb=market_prices(m)
  # 主客场以官方赛程为准；如果市场标题顺序相反，连同赔率一起换位。
  official_home=m.get("_official_home")
  official_away=m.get("_official_away")
@@ -376,7 +386,7 @@ async def today(u,c):
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+     a,b=team_names(m);pa,pb=market_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
      if price_map.get(home) is None and price_map.get(away) is not None:
       price_map[home]=1-price_map[away]
@@ -418,7 +428,7 @@ async def refresh_live(u,c):
   await q.message.reply_text("市场已更新，请重新发送 /today 查询。")
   return
  a,b=team_names(m)
- pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+ pa,pb=market_prices(m)
  ka,kb=team_key(a),team_key(b)
  if pb is None and pa is not None:pb=1-pa
  line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
@@ -471,9 +481,8 @@ async def show_day(u,day_offset):
   header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
   sem=asyncio.Semaphore(6)
   async def get_prices(m):
-   if not m:return (None,None,None,None)
-   async with sem:
-    return await asyncio.gather(price(m["yes"]),price(m["no"]))
+   if not m:return (None,None)
+   return market_prices(m)
   vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
   cards=[]
   for i,(g,pv) in enumerate(zip(games,vals),1):
