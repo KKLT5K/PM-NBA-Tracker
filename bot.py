@@ -29,37 +29,33 @@ def cn(s):
  return s
 def team_key(s):
  t=str(s).lower().replace(".","").replace("'","").strip()
- # NBA 常见三字母队伍代码必须先归一化为固定球队键，避免数据源缩写导致生肖查表失败。
- codes={
-  "bos":"celtics","bkn":"nets","nyk":"knicks","phi":"76ers","tor":"raptors",
-  "chi":"bulls","cle":"cavaliers","det":"pistons","ind":"pacers","mil":"bucks",
-  "atl":"hawks","cha":"hornets","cho":"hornets","mia":"heat","orl":"magic","was":"wizards",
-  "gsw":"warriors","lac":"clippers","lal":"lakers","phx":"suns","pho":"suns","sac":"kings",
-  "dal":"mavericks","hou":"rockets","mem":"grizzlies","nop":"pelicans","no":"pelicans",
-  "sas":"spurs","sa":"spurs","den":"nuggets","min":"timberwolves","okc":"thunder",
-  "por":"trail blazers","uta":"jazz"
+ # 固定映射：先匹配中文队名，再匹配 NBA 三字母代码和英文全名。
+ aliases={
+  "凯尔特人":"celtics","篮网":"nets","尼克斯":"knicks","76人":"76ers","费城76人":"76ers",
+  "猛龙":"raptors","公牛":"bulls","骑士":"cavaliers","活塞":"pistons","步行者":"pacers",
+  "雄鹿":"bucks","老鹰":"hawks","黄蜂":"hornets","热火":"heat","魔术":"magic","奇才":"wizards",
+  "勇士":"warriors","快船":"clippers","湖人":"lakers","太阳":"suns","国王":"kings",
+  "独行侠":"mavericks","火箭":"rockets","灰熊":"grizzlies","鹈鹕":"pelicans","马刺":"spurs",
+  "掘金":"nuggets","森林狼":"timberwolves","雷霆":"thunder","开拓者":"trail blazers","爵士":"jazz"
  }
+ for name,key in aliases.items():
+  if name in t:return key
+ codes={"bos":"celtics","bkn":"nets","nyk":"knicks","phi":"76ers","tor":"raptors","chi":"bulls","cle":"cavaliers","det":"pistons","ind":"pacers","mil":"bucks","atl":"hawks","cha":"hornets","cho":"hornets","mia":"heat","orl":"magic","was":"wizards","gsw":"warriors","lac":"clippers","lal":"lakers","phx":"suns","pho":"suns","sac":"kings","dal":"mavericks","hou":"rockets","mem":"grizzlies","nop":"pelicans","sas":"spurs","den":"nuggets","min":"timberwolves","okc":"thunder","por":"trail blazers","uta":"jazz"}
  if t in codes:return codes[t]
  for phrase,key in {
-  "los angeles lakers":"lakers","la lakers":"lakers",
-  "los angeles clippers":"clippers","la clippers":"clippers",
-  "golden state warriors":"warriors","new york knicks":"knicks",
-  "brooklyn nets":"nets","oklahoma city thunder":"thunder",
-  "new orleans pelicans":"pelicans","san antonio spurs":"spurs",
-  "portland trail blazers":"trail blazers","trail blazers":"trail blazers",
-  "minnesota timberwolves":"timberwolves","memphis grizzlies":"grizzlies",
-  "philadelphia 76ers":"76ers","philadelphia sixers":"76ers",
-  "phoenix suns":"suns","dallas mavericks":"mavericks",
-  "indiana pacers":"pacers","milwaukee bucks":"bucks",
-  "boston celtics":"celtics","washington wizards":"wizards",
-  "cleveland cavaliers":"cavaliers","sacramento kings":"kings",
-  "atlanta hawks":"hawks","charlotte hornets":"hornets",
-  "orlando magic":"magic","miami heat":"heat","chicago bulls":"bulls",
-  "detroit pistons":"pistons","toronto raptors":"raptors",
-  "denver nuggets":"nuggets","utah jazz":"jazz","houston rockets":"rockets"
+  "los angeles lakers":"lakers","la lakers":"lakers","los angeles clippers":"clippers","la clippers":"clippers",
+  "golden state warriors":"warriors","new york knicks":"knicks","brooklyn nets":"nets","oklahoma city thunder":"thunder",
+  "new orleans pelicans":"pelicans","san antonio spurs":"spurs","portland trail blazers":"trail blazers",
+  "trail blazers":"trail blazers","minnesota timberwolves":"timberwolves","memphis grizzlies":"grizzlies",
+  "philadelphia 76ers":"76ers","philadelphia sixers":"76ers","phoenix suns":"suns","dallas mavericks":"mavericks",
+  "indiana pacers":"pacers","milwaukee bucks":"bucks","boston celtics":"celtics","washington wizards":"wizards",
+  "cleveland cavaliers":"cavaliers","sacramento kings":"kings","atlanta hawks":"hawks","charlotte hornets":"hornets",
+  "orlando magic":"magic","miami heat":"heat","chicago bulls":"bulls","detroit pistons":"pistons",
+  "toronto raptors":"raptors","denver nuggets":"nuggets","utah jazz":"jazz","houston rockets":"rockets"
  }.items():
   if phrase in t:return key
  return t
+
 ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
 def market_is_ended(m):
@@ -327,7 +323,7 @@ async def render(m):
   date_line="📅 比赛时间：暂未公布"
  animal_a=ANIMALS.get(team_key(a),"❔");animal_b=ANIMALS.get(team_key(b),"❔")
  # Polymarket 对阵名称右侧球队按现有约定标记为主场。
- msg=f"🏀 **{cn(a)} vs @{animal_b} {cn(b)}**\n\n{date_line}\n\n🔵 {animal_a} {cn(a)}：**{fmt(pa)}**\n🔴 @{animal_b} {cn(b)}：**{fmt(pb)}**\n\n24小时成交量：$"+f"{m['vol']:,.0f}"+f"\n流动性：$"+f"{m['liq']:,.0f}"+f"\n[打开 Polymarket 大盘](https://polymarket.com/event/{m['slug']})"
+ msg=f"🏀 **{animal_a} {cn(a)} vs @{animal_b} {cn(b)}**\n\n{date_line}\n\n🔵 {animal_a} {cn(a)}：**{fmt(pa)}**\n🔴 @{animal_b} {cn(b)}：**{fmt(pb)}**\n\n24小时成交量：$"+f"{m['vol']:,.0f}"+f"\n流动性：$"+f"{m['liq']:,.0f}"+f"\n[打开 Polymarket 大盘](https://polymarket.com/event/{m['slug']})"
  key=m["id"] or m["yes"]
  if len(key)>55:key=m["yes"][:45]
  return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
