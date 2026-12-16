@@ -103,7 +103,7 @@ async def tomorrow(u,c):
    m=g["m"]; a,b=team_names(m)
    pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
    if pb is None and pa is not None: pb=1-pa
-   card=[f"{i:02d}　🕘 {g['dt'].strftime('%H:%M')}",f"{cn(a)}  vs  {cn(b)}",f"🔵 {cn(a)} {fmt(pa)}　🔴 {cn(b)} {fmt(pb)}"]
+   card=[f"{i:02d}　🕘 {g['dt'].strftime('%H:%M')}",f"🔵 {cn(a)} {fmt(pa)}　🔴 @{cn(b)} {fmt(pb)}"]
    cards.append("\n".join(card))
   # Send six games per message for comfortable mobile reading.
   for offset in range(0,len(cards),6):
