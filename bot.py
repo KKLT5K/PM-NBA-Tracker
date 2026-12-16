@@ -176,7 +176,7 @@ async def show_day(u,day_offset):
    if dt.date()!=day:continue
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
    if pair not in official:
-    official[pair]={"home":kb,"away":ka,"dt":dt,"status":"finished" if m.get("closed") else "","home_score":None,"away_score":None}
+    official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
   if not official:
    await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
    return
@@ -214,11 +214,11 @@ async def show_day(u,day_offset):
    if status=="finished" or status in ("inprogress","live"):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
-   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}\\n开盘：{fmt(a_open)} / {fmt(h_open)}")
+   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}\n开盘：{fmt(a_open)} / {fmt(h_open)}")
   for off in range(0,len(cards),6):
-   part=cards[off:off+6];body="\\n\\n".join(part)
-   if off==0:body="\\n".join(header)+body
-   else:body=f"🏀 NBA {label}赛程（续 {off+1}-{off+len(part)}）\\n\\n"+body
+   part=cards[off:off+6];body="\n\n".join(part)
+   if off==0:body="\n".join(header)+body
+   else:body=f"🏀 NBA {label}赛程（续 {off+1}-{off+len(part)}）\n\n"+body
    await u.message.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
   log.warning("day schedule failed: %s",e)
