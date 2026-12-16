@@ -171,9 +171,10 @@ async def data_nba_schedule_source(day):
   log.warning("data.nba.com schedule request failed for %s: %s",day,e)
  return events
 
-async def schedule_source(day):
+async def schedule_source(day,allow_market_fallback=True):
  cached=SCHEDULE_CACHE.get(day.isoformat())
- if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<300:return cached["events"]
+ if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<300:
+  if cached.get("trusted",False) or allow_market_fallback:return cached["events"]
  # SofaScore 的日期接口按其赛程日期返回；中国时区比赛可能来自前一日（美国当地日期），因此合并前一日和当日，再按北京时间筛选。
  dates=[(day-timedelta(days=1)).isoformat(),day.isoformat()]
  headers={
@@ -220,8 +221,9 @@ async def schedule_source(day):
  if not events:
   log.warning("NBA CDN unavailable for Beijing date %s; trying data.nba.com season feed",day)
   events=await data_nba_schedule_source(day)
- if not events and MARKETS:
-  # 最后兜底：Polymarket 自身市场含有比赛双方和开赛时间，至少保证赛程可见。
+ trusted=bool(events)
+ if not events and MARKETS and allow_market_fallback:
+  # 仅供赛程展示的最后兜底；绝不能作为球队搜索的官方核验依据。
   tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz)
   for m in MARKETS:
    raw=m.get("start_at")
@@ -238,7 +240,7 @@ async def schedule_source(day):
    events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None}
   if events:log.warning("Using Polymarket schedule fallback for %s; scores may be unavailable",day)
  if events:
-  SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events}
+  SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events,"trusted":trusted}
   log.info("Loaded %d NBA games for Beijing date %s",len(events),day)
   return events
  log.warning("No schedule provider returned games for Beijing date %s",day)
@@ -523,7 +525,7 @@ async def search(u,c):
  # 不允许“官方赛程没匹配上就退回任意市场”，否则会把同队另一场比赛错发出来。
  tz=ZoneInfo("Asia/Shanghai");today_day=datetime.now(tz).date();official={}
  for offset in (0,1,2):
-  day_events=await schedule_source(today_day+timedelta(days=offset))
+  day_events=await schedule_source(today_day+timedelta(days=offset),allow_market_fallback=False)
   for pair,event in day_events.items():
    if qkey in pair:official[pair]=event
  if not official:
