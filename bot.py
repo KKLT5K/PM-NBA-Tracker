@@ -229,7 +229,9 @@ async def tomorrow(u,c):
 async def search(u,c):
  raw=(u.message.text or "").strip()
  if not raw:return
- if raw in ("明天","明日","明天比赛","明天赛程","明日赛程","明日比赛","明天比赛列表","赛程","比赛目录"):
+ if raw in ("今天","今日","今天比赛","今天赛程","今日赛程","今日比赛","今天比赛列表"):
+  await today(u,c);return
+ if raw in ("明天","明日","明天比赛","明天赛程","明日赛程","明日比赛","明天比赛列表","明日比赛列表","赛程","比赛目录"):
   await tomorrow(u,c);return
  q=alias(raw);await load();hits=[]
  for m in MARKETS:
