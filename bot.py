@@ -281,8 +281,9 @@ async def today(u,c):
    for block,market_id in part:
     if market_id:
      teamline=block.split("\n",1)[1]
-     names=re.findall(r"\s([^\s　]+)(?:\s[0-9]+¢)?",teamline)
-     label="🔄刷新赔率"
+     parts=teamline.split()
+     team_label=parts[1] if len(parts)>1 else "比赛"
+     label=f"🔄刷新{team_label}赔率"
      buttons.append([InlineKeyboardButton(label,callback_data="g:"+str(market_id))])
    markup=InlineKeyboardMarkup(buttons) if buttons else None
    await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
@@ -297,7 +298,7 @@ async def refresh_live(u,c):
  market_id=q.data[2:]
  m=next((x for x in MARKETS if x.get("id")==market_id),None)
  if not m:
-  await q.answer("市场已更新，请重新发送 /today",show_alert=True)
+  await q.message.reply_text("市场已更新，请重新发送 /today 查询。")
   return
  a,b=team_names(m)
  pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
@@ -313,7 +314,7 @@ async def refresh_live(u,c):
    replaced=True
    break
  if not replaced:
-  await q.answer("这场比赛的赛程行已变化，请重新发送 /today",show_alert=True)
+  await q.message.reply_text("这场比赛的赛程行已变化，请重新发送 /today 查询。")
   return
  await q.edit_message_text("\n".join(lines),reply_markup=q.message.reply_markup,disable_web_page_preview=True)
 
