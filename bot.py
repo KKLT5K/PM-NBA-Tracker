@@ -62,6 +62,17 @@ def team_key(s):
  return t
 ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
+def market_is_ended(m):
+ # 搜索和赔率查询只保留未结束赛事；超过 5 小时的开赛市场视为过期，避免旧比赛残留。
+ if bool(m.get("closed")):return True
+ raw=m.get("start_at") or ""
+ if raw:
+  try:
+   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+   if datetime.now(timezone.utc)-dt.astimezone(timezone.utc)>timedelta(hours=5):return True
+  except Exception:pass
+ return False
 async def espn_schedule_source(day):
  # ESPN 公开比分接口作为 SofaScore 被云端拒绝访问时的备用数据源。
  events={}
@@ -240,30 +251,34 @@ async def schedule_source(day):
 async def load():
  global MARKETS
  evs=[]
- for closed in ("false","true"):
+ for closed in ("false",):
   try:
-   d=await get(G+"/events",{"tag_id":TAG,"closed":closed,"limit":200,"order":"startTime","ascending":"true"})
+   d=await get(G+"/events",{"tag_id":TAG,"active":"true","closed":closed,"limit":200,"order":"startTime","ascending":"true"})
    batch=d if isinstance(d,list) else d.get("events",[])
    evs.extend(batch)
   except Exception as e:log.warning("NBA event lookup closed=%s: %s",closed,e)
  if not evs:
   for closed in ("false","true"):
    try:
-    d=await get(G+"/events",{"closed":closed,"limit":300,"order":"volume24hr","ascending":"false"})
+    d=await get(G+"/events",{"active":"true","closed":closed,"limit":300,"order":"volume24hr","ascending":"false"})
     batch=d if isinstance(d,list) else d.get("events",[])
     evs.extend(e for e in batch if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower())
    except Exception as e:log.warning("NBA fallback event lookup: %s",e)
  found={}
  for ev in evs:
+  if ev.get("closed") is True or ev.get("active") is False:continue
   title=ev.get("title") or ev.get("name") or "NBA"
   for m in ev.get("markets",[]) or []:
    q=m.get("question") or m.get("groupItemTitle") or title
-   if m.get("active") is False and not m.get("closed"):continue
+   if m.get("active") is False or m.get("closed") is True:continue
    if EX.search(q):continue
    ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
-   found[str(ids[0])]={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or "","closed":bool(m.get("closed") or ev.get("closed"))}
+   start_at=ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or ""
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":False}
+   if market_is_ended(market):continue
+   found[str(ids[0])]=market
  MARKETS=list(found.values())[:500];log.info("Loaded %d NBA winner markets (including closed)",len(MARKETS))
 
 async def price(t):
@@ -496,6 +511,7 @@ async def search(u,c):
   await tomorrow(u,c);return
  q=alias(raw);await load();hits=[]
  for m in MARKETS:
+  if market_is_ended(m):continue
   a,b=team_names(m)
   if q in " ".join([m["title"],m["q"],a,b]).lower():hits.append(m)
  if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
