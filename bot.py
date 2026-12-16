@@ -86,6 +86,32 @@ async def espn_schedule_source(day):
  if events:log.info("ESPN loaded %d NBA games for Beijing date %s",len(events),day)
  return events
 
+async def nba_cdn_schedule_source(day):
+ # NBA 官方 CDN 实时比分源；可返回赛程、比赛状态和最终比分。
+ events={}
+ try:
+  payload=await get("https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json")
+  board=payload.get("scoreboard") or {}
+  for item in board.get("games") or []:
+   home=item.get("homeTeam") or {};away=item.get("awayTeam") or {}
+   kh=team_key(" ".join(str(home.get(k,"")) for k in ("teamCity","teamName")))
+   ka=team_key(" ".join(str(away.get(k,"")) for k in ("teamCity","teamName")))
+   if kh not in ANIMALS or ka not in ANIMALS:continue
+   raw=item.get("gameTimeUTC")
+   if not raw:continue
+   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))
+   if dt.date()!=day:continue
+   state=int(item.get("gameStatus") or 1)
+   status="finished" if state==3 else ("inprogress" if state==2 else "")
+   def score_num(v):
+    try:return int(float(v))
+    except (TypeError,ValueError):return None
+   events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":score_num(home.get("score")),"away_score":score_num(away.get("score"))}
+  if events:log.info("NBA CDN loaded %d games for Beijing date %s",len(events),day)
+ except Exception as e:
+  log.warning("NBA CDN scoreboard request failed for %s: %s",day,e)
+ return events
+
 async def schedule_source(day):
  cached=SCHEDULE_CACHE.get(day.isoformat())
  if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<300:return cached["events"]
@@ -129,6 +155,26 @@ async def schedule_source(day):
  if not events:
   log.warning("SofaScore returned no games for Beijing date %s; last error: %s; trying ESPN",day,last)
   events=await espn_schedule_source(day)
+ if not events:
+  log.warning("ESPN unavailable for Beijing date %s; trying NBA official CDN",day)
+  events=await nba_cdn_schedule_source(day)
+ if not events and MARKETS:
+  # 最后兜底：Polymarket 自身市场含有比赛双方和开赛时间，至少保证赛程可见。
+  tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz)
+  for m in MARKETS:
+   raw=m.get("start_at")
+   if not raw:continue
+   try:
+    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+    dt=dt.astimezone(tz)
+   except Exception:continue
+   if dt.date()!=day:continue
+   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
+   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
+   status="finished" if m.get("closed") else ("inprogress" if now>=dt and now<=dt+timedelta(hours=4) else ("" if now<dt else ""))
+   events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None}
+  if events:log.warning("Using Polymarket schedule fallback for %s; scores may be unavailable",day)
  if events:
   SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events}
   log.info("Loaded %d NBA games for Beijing date %s",len(events),day)
