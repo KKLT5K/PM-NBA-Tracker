@@ -7,7 +7,7 @@ TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarke
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
 for n in ("httpx","httpcore","telegram","telegram.ext"): logging.getLogger(n).setLevel(logging.WARNING)
 log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]
-ALIASES={"掘金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors"}
+ALIASES={"掘金":"nuggets","金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","湖":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors"}
 CN={"nuggets":"掘金","trail blazers":"开拓者","blazers":"开拓者","lakers":"湖人","clippers":"快船","warriors":"勇士","suns":"太阳","mavericks":"独行侠","rockets":"火箭","spurs":"马刺","thunder":"雷霆","timberwolves":"森林狼","grizzlies":"灰熊","pelicans":"鹈鹕","kings":"国王","jazz":"爵士","bucks":"雄鹿","celtics":"凯尔特人","knicks":"尼克斯","nets":"篮网","76ers":"76人","cavaliers":"骑士","pacers":"步行者","pistons":"活塞","bulls":"公牛","hawks":"老鹰","heat":"热火","magic":"魔术","hornets":"黄蜂","wizards":"奇才","raptors":"猛龙"}
 EX=re.compile(r"spread|\bo/?u\b|over/under|total points|player|rebounds|assists|3-pointers|quarter|first half|team total|handicap",re.I)
 async def get(url,p=None):
@@ -75,30 +75,37 @@ async def today(u,c):
 
 async def tomorrow(u,c):
  try:
-  day=datetime.now(ZoneInfo("America/New_York")).date()+timedelta(days=1)
+  day=datetime.now(ZoneInfo("America/Los_Angeles")).date()+timedelta(days=1)
   data=await get("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",{"dates":day.strftime("%Y%m%d"),"limit":100})
   events=data.get("events",[])
   if not events:
    await u.message.reply_text(f"📅 {day.strftime('%m月%d日')} 暂无已公布的 NBA 比赛。")
    return
-  lines=[f"🏀 NBA 明日比赛（美国东部时间 {day.strftime('%m月%d日')}）",""]
+  await load()
+  lines=[f"🏀 NBA 明日赛程｜{day.strftime('%m月%d日')}（太平洋时间）",""]
   for i,e in enumerate(events,1):
    comp=(e.get("competitions") or [{}])[0]
-   teams=comp.get("competitors",[])
-   home=next((x for x in teams if x.get("homeAway")=="home"),teams[0] if teams else {})
-   away=next((x for x in teams if x.get("homeAway")=="away"),teams[1] if len(teams)>1 else {})
+   ts=comp.get("competitors",[])
+   home=next((x for x in ts if x.get("homeAway")=="home"),ts[0] if ts else {})
+   away=next((x for x in ts if x.get("homeAway")=="away"),ts[1] if len(ts)>1 else {})
    hn=(home.get("team") or {}).get("displayName","待定")
    an=(away.get("team") or {}).get("displayName","待定")
    tip=e.get("date","")
-   try:
-    t=datetime.fromisoformat(tip.replace("Z","+00:00")).astimezone(ZoneInfo("America/New_York")).strftime("%H:%M ET")
-   except:t=""
-   lines.append(f"{i}. {cn(an)} vs {cn(hn)}  {t}")
-  await u.message.reply_text("\n".join(lines))
+   try: t=datetime.fromisoformat(tip.replace("Z","+00:00")).astimezone(ZoneInfo("America/Los_Angeles")).strftime("%H:%M")
+   except: t="时间待定"
+   market=next((m for m in MARKETS if {cn(team_names(m)[0]),cn(team_names(m)[1])}=={cn(an),cn(hn)}),None)
+   if market:
+    ma,mb=team_names(market)
+    p0,p1=await asyncio.gather(price(market["yes"]),price(market["no"]))
+    if cn(ma)==cn(an): pa,pb=p0,p1
+    else: pa,pb=p1,p0
+    odds=f"｜大盘 {cn(an)} {fmt(pa)} / {cn(hn)} {fmt(pb)}"
+   else: odds="｜大盘暂未上线"
+   lines.append(f"{i}. 明天{t} {cn(an)} vs {cn(hn)}{odds}")
+  await u.message.reply_text("\\n".join(lines))
  except Exception as e:
   log.warning("tomorrow schedule failed: %s",e)
   await u.message.reply_text("暂时无法读取明日赛程，请稍后再试。")
-
 async def search(u,c):
  raw=(u.message.text or "").strip()
  if not raw:return
