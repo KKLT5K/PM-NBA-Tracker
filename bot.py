@@ -1,5 +1,5 @@
 import os,json,re,logging,asyncio,aiohttp
-from datetime import datetime,timedelta
+from datetime import datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
 from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
 from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQueryHandler,ContextTypes,filters
@@ -46,7 +46,7 @@ async def load():
    ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\bvs\.?",q,re.I) or (len(out)>1 and out[0].lower() not in ("yes","no") and out[1].lower() not in ("yes","no"))):continue
-   found[str(ids[0])]={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0)}
+   found[str(ids[0])]={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or ""}
  MARKETS=list(found.values())[:300];log.info("Loaded %d NBA winner markets",len(MARKETS))
 async def price(t):
  if not t:return None
@@ -75,41 +75,41 @@ async def today(u,c):
 
 async def tomorrow(u,c):
  try:
-  day=datetime.now(ZoneInfo("America/Los_Angeles")).date()+timedelta(days=1)
-  data=await get("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",{"dates":day.strftime("%Y%m%d"),"limit":100})
-  events=data.get("events",[])
-  if not events:
-   await u.message.reply_text(f"📅 {day.strftime('%m月%d日')} 暂无已公布的 NBA 比赛。")
-   return
   await load()
-  lines=[f"🏀 NBA 明日赛程｜{day.strftime('%m月%d日')}（太平洋时间）",""]
-  for i,e in enumerate(events,1):
-   comp=(e.get("competitions") or [{}])[0]
-   ts=comp.get("competitors",[])
-   home=next((x for x in ts if x.get("homeAway")=="home"),ts[0] if ts else {})
-   away=next((x for x in ts if x.get("homeAway")=="away"),ts[1] if len(ts)>1 else {})
-   hn=(home.get("team") or {}).get("displayName","待定")
-   an=(away.get("team") or {}).get("displayName","待定")
-   tip=e.get("date","")
-   try: t=datetime.fromisoformat(tip.replace("Z","+00:00")).astimezone(ZoneInfo("America/Los_Angeles")).strftime("%H:%M")
-   except: t="时间待定"
-   market=next((m for m in MARKETS if {cn(team_names(m)[0]),cn(team_names(m)[1])}=={cn(an),cn(hn)}),None)
-   if market:
-    ma,mb=team_names(market)
-    p0,p1=await asyncio.gather(price(market["yes"]),price(market["no"]))
-    if cn(ma)==cn(an): pa,pb=p0,p1
-    else: pa,pb=p1,p0
-    odds=f"｜大盘 {cn(an)} {fmt(pa)} / {cn(hn)} {fmt(pb)}"
-   else: odds="｜大盘暂未上线"
-   lines.append(f"{i}. 明天{t} {cn(an)} vs {cn(hn)}{odds}")
+  tz=ZoneInfo("America/Los_Angeles")
+  day=datetime.now(tz).date()+timedelta(days=1)
+  games={}
+  for m in MARKETS:
+   raw=m.get("start_at")
+   if not raw: continue
+   try:
+    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+    if dt.tzinfo is None: dt=dt.replace(tzinfo=timezone.utc)
+    dt=dt.astimezone(tz)
+   except Exception: continue
+   if dt.date()!=day: continue
+   a,b=team_names(m)
+   pair=tuple(sorted([cn(a),cn(b)]))
+   if pair not in games or m["vol"]>games[pair]["vol"]:
+    games[pair]={"m":m,"dt":dt,"a":a,"b":b}
+  if not games:
+   await u.message.reply_text(f"📅 明天{day.month}月{day.day}日暂时没有找到已上线的 NBA 胜负大盘。")
+   return
+  lines=[f"🏀 NBA 明日赛程｜{day.month}月{day.day}日（美国西海岸时间）",""]
+  for i,g in enumerate(sorted(games.values(),key=lambda x:x["dt"]),1):
+   m=g["m"]; a,b=team_names(m)
+   pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+   if pb is None and pa is not None: pb=1-pa
+   lines.append(f"{i}. 明天{g['dt'].strftime('%H:%M').lstrip('0')} {cn(a)} vs {cn(b)}")
+   lines.append(f"   {cn(a)} {fmt(pa)}｜{cn(b)} {fmt(pb)}")
   await u.message.reply_text("\\n".join(lines))
  except Exception as e:
-  log.warning("tomorrow schedule failed: %s",e)
-  await u.message.reply_text("暂时无法读取明日赛程，请稍后再试。")
+  log.warning("tomorrow market schedule failed: %s",e)
+  await u.message.reply_text("赛程读取失败，已记录错误，请稍后再试。")
 async def search(u,c):
  raw=(u.message.text or "").strip()
  if not raw:return
- if raw in ("明天","明日","明天比赛","明天赛程","比赛目录"):
+ if raw in ("明天","明日","明天比赛","明天赛程","明日赛程","明日比赛","明天比赛列表","赛程","比赛目录"):
   await tomorrow(u,c);return
  q=alias(raw);await load();hits=[]
  for m in MARKETS:
