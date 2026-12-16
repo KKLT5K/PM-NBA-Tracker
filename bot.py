@@ -53,28 +53,30 @@ ANIMALS={"celtics":"🐕","nets":"🐐","knicks":"🐕","76ers":"🐕","raptors"
 SCHEDULE_CACHE={}
 async def schedule_source(day):
  cached=SCHEDULE_CACHE.get(day.isoformat())
- if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<1800:
-  return cached["events"]
- url="https://www.thesportsdb.com/api/v1/json/123/eventsday.php"
- payload=await get(url,{"d":day.isoformat(),"s":"Basketball","l":"NBA"})
- rows=payload.get("events") or []
+ if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<1800:return cached["events"]
+ url="https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json"
+ headers={"User-Agent":"Mozilla/5.0","Referer":"https://www.nba.com/","Origin":"https://www.nba.com"}
+ async with HTTP.get(url,headers=headers) as resp:
+  resp.raise_for_status();payload=await resp.json(content_type=None)
+ root=payload.get("leagueSchedule",payload)
+ dates=root.get("gameDates",[])
+ tricode={"ATL":"hawks","BOS":"celtics","BKN":"nets","CHA":"hornets","CHI":"bulls","CLE":"cavaliers","DAL":"mavericks","DEN":"nuggets","DET":"pistons","GSW":"warriors","HOU":"rockets","IND":"pacers","LAC":"clippers","LAL":"lakers","MEM":"grizzlies","MIA":"heat","MIL":"bucks","MIN":"timberwolves","NOP":"pelicans","NYK":"knicks","OKC":"thunder","ORL":"magic","PHI":"76ers","PHX":"suns","POR":"trail blazers","SAC":"kings","SAS":"spurs","TOR":"raptors","UTA":"jazz","WAS":"wizards"}
  events={}
- for ev in rows:
-  if str(ev.get("strSport","")).lower()!="basketball":continue
-  if str(ev.get("strLeague","")).lower()!="nba":continue
-  home=ev.get("strHomeTeam");away=ev.get("strAwayTeam")
-  raw=ev.get("strTimestamp")
-  if not home or not away or not raw:continue
-  try:
-   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-   dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
-  except Exception:continue
-  if dt.date()!=day:continue
-  kh,ka=team_key(home),team_key(away)
-  if kh==ka:continue
-  events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt}
- if not events:raise RuntimeError("TheSportsDB 未返回可核验的 NBA 赛程")
+ for date_block in dates:
+  for game in date_block.get("games",[]):
+   raw=game.get("gameDateTimeUTC") or game.get("gameDateTimeEst")
+   if not raw:continue
+   try:
+    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+    dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
+   except Exception:continue
+   if dt.date()!=day:continue
+   h=game.get("homeTeam") or {};a=game.get("awayTeam") or {}
+   kh=tricode.get(str(h.get("teamTricode","")).upper());ka=tricode.get(str(a.get("teamTricode","")).upper())
+   if not kh or not ka or kh==ka:continue
+   events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt}
+ if not events:raise RuntimeError("NBA 官方赛程未返回该日期的有效比赛")
  SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events}
  return events
 
