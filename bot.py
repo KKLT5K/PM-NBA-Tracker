@@ -40,7 +40,7 @@ def team_key(s):
  }
  for name,key in aliases.items():
   if name in t:return key
- codes={"bos":"celtics","bkn":"nets","nyk":"knicks","phi":"76ers","tor":"raptors","chi":"bulls","cle":"cavaliers","det":"pistons","ind":"pacers","mil":"bucks","atl":"hawks","cha":"hornets","cho":"hornets","mia":"heat","orl":"magic","was":"wizards","gsw":"warriors","lac":"clippers","lal":"lakers","phx":"suns","pho":"suns","sac":"kings","dal":"mavericks","hou":"rockets","mem":"grizzlies","nop":"pelicans","sas":"spurs","den":"nuggets","min":"timberwolves","okc":"thunder","por":"trail blazers","uta":"jazz"}
+ codes={"bos":"celtics","bkn":"nets","nyk":"knicks","phi":"76ers","tor":"raptors","chi":"bulls","cle":"cavaliers","det":"pistons","ind":"pacers","mil":"bucks","atl":"hawks","cha":"hornets","cho":"hornets","mia":"heat","orl":"magic","was":"wizards","gsw":"warriors","lac":"clippers","lal":"lakers","phx":"suns","pho":"suns","sac":"kings","dal":"mavericks","hou":"rockets","mem":"grizzlies","nop":"pelicans","sas":"spurs","den":"nuggets","min":"timberwolves","okc":"thunder","por":"trail blazers","uta":"jazz","celtics":"celtics","nets":"nets","knicks":"knicks","sixers":"76ers","76ers":"76ers","raptors":"raptors","bulls":"bulls","cavaliers":"cavaliers","pacers":"pacers","pistons":"pistons","bucks":"bucks","hawks":"hawks","hornets":"hornets","heat":"heat","magic":"magic","wizards":"wizards","warriors":"warriors","clippers":"clippers","lakers":"lakers","suns":"suns","kings":"kings","mavericks":"mavericks","rockets":"rockets","grizzlies":"grizzlies","pelicans":"pelicans","spurs":"spurs","nuggets":"nuggets","timberwolves":"timberwolves","thunder":"thunder","jazz":"jazz"}
  if t in codes:return codes[t]
  for phrase,key in {
   "los angeles lakers":"lakers","la lakers":"lakers","los angeles clippers":"clippers","la clippers":"clippers",
@@ -56,7 +56,7 @@ def team_key(s):
   if phrase in t:return key
  return t
 
-ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐯","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
+ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
 def market_is_ended(m):
  # 搜索和赔率查询只保留未结束赛事；超过 5 小时的开赛市场视为过期，避免旧比赛残留。
