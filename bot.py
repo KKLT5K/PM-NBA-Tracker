@@ -29,6 +29,17 @@ def cn(s):
  return s
 def team_key(s):
  t=str(s).lower().replace(".","").replace("'","").strip()
+ # NBA 常见三字母队伍代码必须先归一化为固定球队键，避免数据源缩写导致生肖查表失败。
+ codes={
+  "bos":"celtics","bkn":"nets","nyk":"knicks","phi":"76ers","tor":"raptors",
+  "chi":"bulls","cle":"cavaliers","det":"pistons","ind":"pacers","mil":"bucks",
+  "atl":"hawks","cha":"hornets","cho":"hornets","mia":"heat","orl":"magic","was":"wizards",
+  "gsw":"warriors","lac":"clippers","lal":"lakers","phx":"suns","pho":"suns","sac":"kings",
+  "dal":"mavericks","hou":"rockets","mem":"grizzlies","nop":"pelicans","no":"pelicans",
+  "sas":"spurs","sa":"spurs","den":"nuggets","min":"timberwolves","okc":"thunder",
+  "por":"trail blazers","uta":"jazz"
+ }
+ if t in codes:return codes[t]
  for phrase,key in {
   "los angeles lakers":"lakers","la lakers":"lakers",
   "los angeles clippers":"clippers","la clippers":"clippers",
