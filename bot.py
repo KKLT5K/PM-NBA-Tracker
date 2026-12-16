@@ -1,0 +1,97 @@
+import os,json,re,logging,asyncio,aiohttp
+from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
+from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQueryHandler,ContextTypes,filters
+TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
+logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
+for n in ("httpx","httpcore","telegram","telegram.ext"): logging.getLogger(n).setLevel(logging.WARNING)
+log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]
+ALIASES={"掘金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors"}
+CN={"nuggets":"掘金","trail blazers":"开拓者","blazers":"开拓者","lakers":"湖人","clippers":"快船","warriors":"勇士","suns":"太阳","mavericks":"独行侠","rockets":"火箭","spurs":"马刺","thunder":"雷霆","timberwolves":"森林狼","grizzlies":"灰熊","pelicans":"鹈鹕","kings":"国王","jazz":"爵士","bucks":"雄鹿","celtics":"凯尔特人","knicks":"尼克斯","nets":"篮网","76ers":"76人","cavaliers":"骑士","pacers":"步行者","pistons":"活塞","bulls":"公牛","hawks":"老鹰","heat":"热火","magic":"魔术","hornets":"黄蜂","wizards":"奇才","raptors":"猛龙"}
+EX=re.compile(r"spread|\bo/?u\b|over/under|total points|player|rebounds|assists|3-pointers|quarter|first half|team total|handicap",re.I)
+async def get(url,p=None):
+ async with HTTP.get(url,params=p) as r:r.raise_for_status();return await r.json()
+def arr(x):
+ if isinstance(x,list):return x
+ try:return json.loads(x or "[]")
+ except:return []
+def team_names(m):
+ o=[str(x).strip() for x in m["outcomes"]]
+ if len(o)>1 and o[0].lower() not in ("yes","no") and o[1].lower() not in ("yes","no"):return o[0],o[1]
+ for s in (m["q"],m["title"]):
+  p=re.split(r"\s+vs\.?\s+|\s+v\s+",s,maxsplit=1,flags=re.I)
+  if len(p)==2:return p[0].strip(" :-"),p[1].strip(" :-")
+ return "YES","NO"
+def cn(s):
+ for k,v in CN.items():
+  if k in s.lower():return v
+ return s
+async def load():
+ global MARKETS
+ try:
+  d=await get(G+"/events",{"tag_id":TAG,"closed":"false","limit":100,"order":"startTime","ascending":"true"})
+  evs=d if isinstance(d,list) else d.get("events",[])
+ except Exception as e:log.warning("NBA event lookup: %s",e);evs=[]
+ if not evs:
+  d=await get(G+"/events",{"closed":"false","limit":200,"order":"volume24hr","ascending":"false"})
+  evs=d if isinstance(d,list) else d.get("events",[])
+  evs=[e for e in evs if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower()]
+ found={}
+ for ev in evs:
+  title=ev.get("title") or ev.get("name") or "NBA"
+  for m in ev.get("markets",[]) or []:
+   q=m.get("question") or m.get("groupItemTitle") or title
+   if m.get("closed") or m.get("active") is False or EX.search(q):continue
+   ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
+   if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
+   if not ids or not (re.search(r"\bvs\.?",q,re.I) or (len(out)>1 and out[0].lower() not in ("yes","no") and out[1].lower() not in ("yes","no"))):continue
+   found[str(ids[0])]={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0)}
+ MARKETS=list(found.values())[:300];log.info("Loaded %d NBA winner markets",len(MARKETS))
+async def price(t):
+ if not t:return None
+ try:
+  d=await get(C+"/price",{"token_id":t,"side":"BUY"});return float(d["price"]) if d.get("price") is not None else None
+ except:return None
+def fmt(p):return "—" if p is None else f"{p*100:.0f}¢"
+def alias(s):
+ t=s.strip().lower()
+ for a in sorted(ALIASES,key=len,reverse=True):
+  if a in t:return ALIASES[a]
+ return t
+async def render(m):
+ a,b=team_names(m);pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+ if pb is None and pa is not None:pb=1-pa
+ msg=f"🏀 **{cn(a)} vs {cn(b)}**\n\n🔵 {cn(a)}：**{fmt(pa)}**\n🔴 {cn(b)}：**{fmt(pb)}**\n\n24小时成交量：$"+f"{m['vol']:,.0f}"+f"\n流动性：$"+f"{m['liq']:,.0f}"+f"\n[打开 Polymarket 大盘](https://polymarket.com/event/{m['slug']})"
+ key=m["id"] or m["yes"]
+ if len(key)>55:key=m["yes"][:45]
+ return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
+async def start(u,c):await u.message.reply_text("🏀 PM NBA 大盘监控\n直接发送球队名查询，例如：掘金、湖人、凯尔特人。\n只显示胜负盘两队价格，不混入让分和大小分。\n点【刷新价格】实时更新。\n/today 查看当前胜负盘。")
+async def today(u,c):
+ await load();lines=["🏀 当前 NBA 胜负大盘"]
+ for m in MARKETS[:30]:
+  a,b=team_names(m);lines.append(f"{cn(a)} vs {cn(b)}")
+ await u.message.reply_text("\n".join(lines) if len(lines)>1 else "暂时没有找到 NBA 胜负盘。")
+async def search(u,c):
+ raw=(u.message.text or "").strip()
+ if not raw:return
+ q=alias(raw);await load();hits=[]
+ for m in MARKETS:
+  a,b=team_names(m)
+  if q in " ".join([m["title"],m["q"],a,b]).lower():hits.append(m)
+ if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
+ msg,kb=await render(hits[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+async def refresh(u,c):
+ q=u.callback_query;await q.answer("正在刷新…");await load();key=q.data[2:]
+ m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
+ if not m:await q.edit_message_text("市场已更新，请重新发送球队名查询。");return
+ msg,kb=await render(m);await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+async def init(app):
+ global HTTP
+ HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
+async def shutdown(app):
+ if HTTP:await HTTP.close()
+def main():
+ if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
+ app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
+ app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today))
+ app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
+if __name__=="__main__":main()
