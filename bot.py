@@ -505,12 +505,31 @@ async def search(u,c):
   await today(u,c);return
  if raw in ("明天","明日","明天比赛","明天赛程","明日赛程","明日比赛","明天比赛列表","明日比赛列表","赛程","比赛目录"):
   await tomorrow(u,c);return
- q=alias(raw);await load();hits=[]
+ q=alias(raw);qkey=team_key(q);await load()
+ # 只按标准化后的球队 key 精确匹配双方，不能在整段标题里做子字符串搜索。
+ hits=[]
  for m in MARKETS:
   if market_is_ended(m):continue
-  a,b=team_names(m)
-  if q in " ".join([m["title"],m["q"],a,b]).lower():hits.append(m)
+  a,b=team_names(m);ka,kb=team_key(a),team_key(b)
+  if qkey in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
+   hits.append(m)
  if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
+ # 优先用 NBA 官方赛程核验对手，避免同一球队有重复/旧市场时取到列表中的错误场次。
+ tz=ZoneInfo("Asia/Shanghai");today_day=datetime.now(tz).date();official_pairs=set()
+ for offset in (0,1):
+  day_events=await schedule_source(today_day+timedelta(days=offset))
+  official_pairs.update(pair for pair in day_events if qkey in pair)
+ verified=[m for m in hits if frozenset((team_key(team_names(m)[0]),team_key(team_names(m)[1]))) in official_pairs]
+ if verified:hits=verified
+ # 同一球队存在多个市场时，选最早的未开赛场次；不再依赖 Gamma API 返回顺序。
+ def market_start(m):
+  raw_start=m.get("start_at") or ""
+  try:
+   dt=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
+   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+   return dt.timestamp()
+  except Exception:return float("inf")
+ hits.sort(key=lambda m:(market_start(m),-float(m.get("vol") or 0)))
  msg,kb=await render(hits[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
 async def refresh(u,c):
  q=u.callback_query;await q.answer("正在刷新…");await load();key=q.data[2:]
