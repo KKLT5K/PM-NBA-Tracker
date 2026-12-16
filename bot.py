@@ -76,7 +76,7 @@ async def today(u,c):
 async def tomorrow(u,c):
  try:
   await load()
-  tz=ZoneInfo("America/Los_Angeles")
+  tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()+timedelta(days=1)
   games={}
   for m in MARKETS:
@@ -90,22 +90,27 @@ async def tomorrow(u,c):
    if dt.date()!=day: continue
    a,b=team_names(m)
    pair=tuple(sorted([cn(a),cn(b)]))
-   if pair not in games or m["vol"]>games[pair]["vol"]:
+   if pair not in games or m["vol"]>games[pair]["m"]["vol"]:
     games[pair]={"m":m,"dt":dt,"a":a,"b":b}
   if not games:
-   await u.message.reply_text(f"📅 明天{day.month}月{day.day}日暂时没有找到已上线的 NBA 胜负大盘。")
+   await u.message.reply_text(f"📅 {day.month}月{day.day}日（北京时间）暂时没有找到已上线的 NBA 胜负大盘。")
    return
-  lines=[f"🏀 NBA 明日赛程｜{day.month}月{day.day}日（美国西海岸时间）",""]
-  for i,g in enumerate(sorted(games.values(),key=lambda x:x["dt"]),1):
+  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
+  lines=[f"🏀 <b>NBA 明日赛程</b>","",f"📅 <b>{day.month}月{day.day}日 {weekdays[day.weekday()]}</b>　<code>全部为北京时间</code>",""]
+  ordered=sorted(games.values(),key=lambda x:x["dt"])
+  for i,g in enumerate(ordered,1):
    m=g["m"]; a,b=team_names(m)
    pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
    if pb is None and pa is not None: pb=1-pa
-   lines.append(f"{i}. 明天{g['dt'].strftime('%H:%M').lstrip('0')} {cn(a)} vs {cn(b)}")
-   lines.append(f"   {cn(a)} {fmt(pa)}｜{cn(b)} {fmt(pb)}")
-  await u.message.reply_text("\n".join(lines))
+   lines.append(f"<b>{i:02d}　{cn(a)} vs {cn(b)}</b>")
+   lines.append(f"🕘 {g['dt'].strftime('%H:%M')} 开赛")
+   lines.append(f"🔵 {cn(a)}　<b>{fmt(pa)}</b>　　 🔴 {cn(b)}　<b>{fmt(pb)}</b>")
+   lines.append("━━━━━━━━━━━━━━")
+  lines.append("💹 价格为 Polymarket 胜负盘买入价")
+  await u.message.reply_text("\\n".join(lines),parse_mode="HTML",disable_web_page_preview=True)
  except Exception as e:
   log.warning("tomorrow market schedule failed: %s",e)
-  await u.message.reply_text("赛程读取失败，已记录错误，请稍后再试。")
+  await u.message.reply_text("赛程读取失败，请稍后再试。")
 async def search(u,c):
  raw=(u.message.text or "").strip()
  if not raw:return
