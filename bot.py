@@ -49,7 +49,7 @@ def team_key(s):
  }.items():
   if phrase in t:return key
  return t
-ANIMALS={"celtics":"🐕","nets":"🐐","knicks":"🐕","76ers":"🐕","raptors":"🐷","bulls":"🐎","cavaliers":"🐕","pistons":"🐍","pacers":"🐐","bucks":"🐒","hawks":"🐕","hornets":"🐉","heat":"🐉","magic":"🐍","wizards":"🐂","warriors":"🐕","clippers":"🐕","lakers":"🐷","suns":"🐒","kings":"🐷","mavericks":"🐒","rockets":"🐐","grizzlies":"🐷","pelicans":"🐉","spurs":"🐐","nuggets":"🐐","timberwolves":"🐍","thunder":"🐐","trail blazers":"🐕","jazz":"🐅"}
+ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
 async def schedule_source(day):
  cached=SCHEDULE_CACHE.get(day.isoformat())
