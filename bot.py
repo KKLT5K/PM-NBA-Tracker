@@ -50,28 +50,34 @@ def team_key(s):
   if phrase in t:return key
  return t
 ANIMALS={"celtics":"🐕","nets":"🐐","knicks":"🐕","76ers":"🐕","raptors":"🐷","bulls":"🐎","cavaliers":"🐕","pistons":"🐍","pacers":"🐐","bucks":"🐒","hawks":"🐕","hornets":"🐉","heat":"🐉","magic":"🐍","wizards":"🐂","warriors":"🐕","clippers":"🐕","lakers":"🐷","suns":"🐒","kings":"🐷","mavericks":"🐒","rockets":"🐐","grizzlies":"🐷","pelicans":"🐉","spurs":"🐐","nuggets":"🐐","timberwolves":"🐍","thunder":"🐐","trail blazers":"🐕","jazz":"🐅"}
-async def sofascore_schedule(day):
+SCHEDULE_CACHE={}
+async def schedule_source(day):
+ cached=SCHEDULE_CACHE.get(day.isoformat())
+ if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<1800:
+  return cached["events"]
+ url="https://www.thesportsdb.com/api/v1/json/123/eventsday.php"
+ payload=await get(url,{"d":day.isoformat(),"s":"Basketball","l":"NBA"})
+ rows=payload.get("events") or []
  events={}
- for delta in (-1,0,1):
-  d=day+timedelta(days=delta)
-  url=f"https://www.sofascore.com/api/v1/sport/basketball/scheduled-events/{d.isoformat()}"
+ for ev in rows:
+  if str(ev.get("strSport","")).lower()!="basketball":continue
+  if str(ev.get("strLeague","")).lower()!="nba":continue
+  home=ev.get("strHomeTeam");away=ev.get("strAwayTeam")
+  raw=ev.get("strTimestamp")
+  if not home or not away or not raw:continue
   try:
-   async with HTTP.get(url,headers={"User-Agent":"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1","Accept":"application/json"}) as resp:
-    resp.raise_for_status();payload=await resp.json()
-   for ev in payload.get("events",[]):
-    tour=str((ev.get("tournament") or {}).get("name","")).lower()
-    if "nba" not in tour:continue
-    home=(ev.get("homeTeam") or {}).get("name");away=(ev.get("awayTeam") or {}).get("name")
-    ts=ev.get("startTimestamp")
-    if not home or not away or not ts:continue
-    dt=datetime.fromtimestamp(int(ts),timezone.utc).astimezone(ZoneInfo("Asia/Shanghai"))
-    if dt.date()!=day:continue
-    pair=frozenset((team_key(home),team_key(away)))
-    events[pair]={"home":team_key(home),"away":team_key(away),"dt":dt}
-  except Exception as e:
-   log.warning("SofaScore schedule %s failed: %s",d,e)
- if not events:raise RuntimeError("SofaScore 未返回可核验的 NBA 赛程")
+   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+   dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
+  except Exception:continue
+  if dt.date()!=day:continue
+  kh,ka=team_key(home),team_key(away)
+  if kh==ka:continue
+  events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt}
+ if not events:raise RuntimeError("TheSportsDB 未返回可核验的 NBA 赛程")
+ SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events}
  return events
+
 async def load():
  global MARKETS
  try:
@@ -123,7 +129,7 @@ async def tomorrow(u,c):
   await load()
   tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()+timedelta(days=1)
-  official=await sofascore_schedule(day)
+  official=await schedule_source(day)
   games={}
   for m in MARKETS:
    raw=m.get("start_at")
@@ -141,7 +147,7 @@ async def tomorrow(u,c):
    if pair not in games or m["vol"]>games[pair]["m"]["vol"]:
     games[pair]={"m":m,"dt":event["dt"],"a":a,"b":b,"home":event["home"],"away":event["away"]}
   if not games:
-   await u.message.reply_text(f"📅 {day.month}月{day.day}日暂时没有找到同时通过 SofaScore 主客场核验的胜负大盘。为避免主客场标错，本次不猜测。")
+   await u.message.reply_text(f"📅 {day.month}月{day.day}日暂时没有找到同时通过赛程数据源主客场核验的胜负大盘。为避免主客场标错，本次不猜测。")
    return
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
   ordered=sorted(games.values(),key=lambda x:x["dt"])
@@ -168,7 +174,7 @@ async def tomorrow(u,c):
    await u.message.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
   log.warning("tomorrow market schedule failed: %s",e)
-  await u.message.reply_text("无法从 SofaScore 核验完整赛程及主客场，暂不展示，以免把主客场标错。请稍后再试。")
+  await u.message.reply_text("暂时无法从备用赛程数据源核验完整赛程及主客场，暂不展示，以免把主客场标错。请稍后再试。")
 async def search(u,c):
  raw=(u.message.text or "").strip()
  if not raw:return
