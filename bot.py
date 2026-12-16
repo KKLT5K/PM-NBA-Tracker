@@ -53,32 +53,43 @@ ANIMALS={"celtics":"🐕","nets":"🐐","knicks":"🐕","76ers":"🐕","raptors"
 SCHEDULE_CACHE={}
 async def schedule_source(day):
  cached=SCHEDULE_CACHE.get(day.isoformat())
- if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<1800:return cached["events"]
- url="https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json"
- headers={"User-Agent":"Mozilla/5.0","Referer":"https://www.nba.com/","Origin":"https://www.nba.com"}
- async with HTTP.get(url,headers=headers) as resp:
-  resp.raise_for_status();payload=await resp.json(content_type=None)
- root=payload.get("leagueSchedule",payload)
- dates=root.get("gameDates",[])
- tricode={"ATL":"hawks","BOS":"celtics","BKN":"nets","CHA":"hornets","CHI":"bulls","CLE":"cavaliers","DAL":"mavericks","DEN":"nuggets","DET":"pistons","GSW":"warriors","HOU":"rockets","IND":"pacers","LAC":"clippers","LAL":"lakers","MEM":"grizzlies","MIA":"heat","MIL":"bucks","MIN":"timberwolves","NOP":"pelicans","NYK":"knicks","OKC":"thunder","ORL":"magic","PHI":"76ers","PHX":"suns","POR":"trail blazers","SAC":"kings","SAS":"spurs","TOR":"raptors","UTA":"jazz","WAS":"wizards"}
- events={}
- for date_block in dates:
-  for game in date_block.get("games",[]):
-   raw=game.get("gameDateTimeUTC") or game.get("gameDateTimeEst")
-   if not raw:continue
-   try:
-    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-    dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
-   except Exception:continue
-   if dt.date()!=day:continue
-   h=game.get("homeTeam") or {};a=game.get("awayTeam") or {}
-   kh=tricode.get(str(h.get("teamTricode","")).upper());ka=tricode.get(str(a.get("teamTricode","")).upper())
-   if not kh or not ka or kh==ka:continue
-   events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt}
- if not events:raise RuntimeError("NBA 官方赛程未返回该日期的有效比赛")
- SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events}
- return events
+ if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<900:return cached["events"]
+ date=day.isoformat()
+ urls=[
+  f"https://www.sofascore.com/api/v1/sport/basketball/scheduled-events/{date}",
+  f"https://www.sofascore.com/api/v1/sport/basketball/scheduled-events/{date}?_={int(datetime.now(timezone.utc).timestamp())}"
+ ]
+ headers={
+  "User-Agent":"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+  "Accept":"application/json, text/plain, */*",
+  "Referer":"https://www.sofascore.com/",
+  "Origin":"https://www.sofascore.com",
+  "Cache-Control":"no-cache"
+ }
+ last=None
+ for url in urls:
+  try:
+   async with HTTP.get(url,headers=headers) as resp:
+    resp.raise_for_status();payload=await resp.json(content_type=None)
+   events={}
+   for item in payload.get("events",[]):
+    home=item.get("homeTeam") or {};away=item.get("awayTeam") or {}
+    kh=team_key(home.get("name",""));ka=team_key(away.get("name",""))
+    if not kh or not ka or kh==ka:continue
+    stamp=item.get("startTimestamp")
+    if not stamp:continue
+    dt=datetime.fromtimestamp(int(stamp),timezone.utc).astimezone(ZoneInfo("Asia/Shanghai"))
+    if dt.date()!=day:continue
+    events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt}
+   if events:
+    SCHEDULE_CACHE[date]={"at":datetime.now(timezone.utc),"events":events}
+    log.info("SofaScore loaded %d NBA games for %s",len(events),date)
+    return events
+   last=RuntimeError("SofaScore returned no matching NBA events")
+  except Exception as e:
+   last=e;log.warning("SofaScore schedule request failed: %s",e)
+ log.warning("SofaScore unavailable for %s; use right-hand team as home per display convention: %s",date,last)
+ return {}
 
 async def load():
  global MARKETS
@@ -143,17 +154,21 @@ async def tomorrow(u,c):
    except Exception:continue
    if dt.date()!=day:continue
    a,b=team_names(m);ka,kb=team_key(a),team_key(b)
-   event=official.get(frozenset((ka,kb)))
-   if not event or abs((event["dt"]-dt).total_seconds())>4*3600:continue
    pair=frozenset((ka,kb))
+   event=official.get(pair)
+   if event and abs((event["dt"]-dt).total_seconds())<=4*3600:
+    home=event["home"];game_dt=event["dt"]
+   else:
+    # Polymarket matchup ordering: right-hand team is treated as home when SofaScore is unavailable.
+    home=kb;game_dt=dt
    if pair not in games or m["vol"]>games[pair]["m"]["vol"]:
-    games[pair]={"m":m,"dt":event["dt"],"a":a,"b":b,"home":event["home"],"away":event["away"]}
+    games[pair]={"m":m,"dt":game_dt,"a":a,"b":b,"home":home,"away":ka if home==kb else kb}
   if not games:
-   await u.message.reply_text(f"📅 {day.month}月{day.day}日暂时没有找到同时通过赛程数据源主客场核验的胜负大盘。为避免主客场标错，本次不猜测。")
+   await u.message.reply_text(f"📅 {day.month}月{day.day}日暂时没有找到对应的 NBA 胜负大盘。")
    return
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
   ordered=sorted(games.values(),key=lambda x:x["dt"])
-  header=[f"🏀 NBA 明日赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(ordered)} 场已核验胜负大盘",""]
+  header=[f"🏀 NBA 明日赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(ordered)} 场胜负大盘",""]
   cards=[]
   for i,g in enumerate(ordered,1):
    m=g["m"];a,b=team_names(m)
@@ -176,7 +191,7 @@ async def tomorrow(u,c):
    await u.message.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
   log.warning("tomorrow market schedule failed: %s",e)
-  await u.message.reply_text("暂时无法从备用赛程数据源核验完整赛程及主客场，暂不展示，以免把主客场标错。请稍后再试。")
+  await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
 async def search(u,c):
  raw=(u.message.text or "").strip()
  if not raw:return
