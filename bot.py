@@ -1,7 +1,7 @@
 import os,json,re,logging,asyncio,aiohttp
 from datetime import datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
-from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup,BotCommand
+from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
 from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQueryHandler,ContextTypes,filters
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
@@ -168,48 +168,104 @@ async def render(m):
  return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
 async def start(u,c):await u.message.reply_text("🏀 PM NBA 大盘监控\n直接发送球队名查询，例如：掘金、湖人、凯尔特人。\n发送“明天”或 /tomorrow 查看明日比赛目录。\n/today 查看当前胜负盘。\n行情只显示两队胜负价格，可点刷新按钮。")
 async def today(u,c):
- await show_day(u,0)
-
-async def show_day(u,day_offset):
  try:
   tz=ZoneInfo("Asia/Shanghai")
-  day=datetime.now(tz).date()+timedelta(days=day_offset)
+  day=datetime.now(tz).date()
   games=await schedule_source(day)
   if not games:
-   await u.message.reply_text("SofaScore 暂时没有返回当天 NBA 比赛数据，请稍后再试。")
+   await u.message.reply_text("SofaScore 暂时没有返回今天的 NBA 比赛数据，请稍后再试。")
    return
   ordered=sorted(games.values(),key=lambda e:e["dt"])
-  label="今日" if day_offset==0 else "明日"
   cards=[]
   for i,e in enumerate(ordered,1):
    home=e["home"];away=e["away"];status=e.get("status","")
    hs=e.get("home_score");aws=e.get("away_score")
-   finished=status=="finished"
-   live=status in ("inprogress","live")
+   finished=status=="finished";live=status in ("inprogress","live")
    state="🏁已结束" if finished else ("🔴进行中" if live else "🕘未开始")
    if hs is not None and aws is not None and (finished or live):
     if finished:
      away_mark="✅" if aws>hs else ("❌" if aws<hs else "➖")
      home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
-    else:
-     away_mark="";home_mark=""
-    away_score=f" {aws}{away_mark}"
-    home_score=f" {hs}{home_mark}"
-   else:
-    away_score="";home_score=""
+    else:away_mark=home_mark=""
+    away_score=f" {aws}{away_mark}";home_score=f" {hs}{home_mark}"
+   else:away_score=home_score=""
    away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}{away_score}"
    home_txt=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}{home_score}"
    cards.append(f"{i:02d}　{state}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt}　{home_txt}")
-  header=f"🏀 NBA {label}赛程"
   for off in range(0,len(cards),6):
    part=cards[off:off+6];body="\n\n".join(part)
-   if off==0:body=header+"\n\n"+body
+   if off==0:body="🏀 NBA 今日赛程\n\n"+body
+   else:body=f"🏀 NBA 今日赛程（续 {off+1}-{off+len(part)}）\n\n"+body
+   await u.message.reply_text(body,disable_web_page_preview=True)
+ except Exception:
+  log.exception("today SofaScore schedule failed")
+  await u.message.reply_text("读取 SofaScore 今日赛程失败，请稍后再试。")
+
+async def show_day(u,day_offset):
+ try:
+  await load()
+  tz=ZoneInfo("Asia/Shanghai")
+  day=datetime.now(tz).date()+timedelta(days=day_offset)
+  official=await schedule_source(day)
+  # SofaScore is the preferred source. If it blocks the cloud server, fall back to Polymarket's own matchup/time and the user's right-side-home convention.
+  for m in MARKETS:
+   raw=m.get("start_at")
+   if not raw:continue
+   try:
+    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+    dt=dt.astimezone(tz)
+   except Exception:continue
+   if dt.date()!=day:continue
+   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
+   if pair not in official:
+    official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
+  if not official:
+   await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
+   return
+  market_by_pair={}
+  for m in MARKETS:
+   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+   pair=frozenset((ka,kb))
+   if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
+  games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
+  games.sort(key=lambda x:x["event"]["dt"])
+  if not games:
+   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
+  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
+  label="今日" if day_offset==0 else "明日"
+  header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
+  sem=asyncio.Semaphore(6)
+  async def get_prices(m):
+   if not m:return (None,None,None,None)
+   async with sem:
+    return await asyncio.gather(price(m["yes"]),price(m["no"]))
+  vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
+  cards=[]
+  for i,(g,pv) in enumerate(zip(games,vals),1):
+   e=g["event"];m=g["m"];home=e["home"];away=e["away"]
+   home_txt="@"+f"{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
+   away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
+   if m:
+    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+    price_map={ka:pv[0],kb:pv[1]}
+    h_now=price_map.get(home);a_now=price_map.get(away)
+   else:h_now=a_now=None
+   status=e.get("status","")
+   state="🏁 已结束" if status=="finished" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始")
+   score=""
+   if status=="finished" or status in ("inprogress","live"):
+    hs=e.get("home_score");ascore=e.get("away_score")
+    if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
+   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}")
+  for off in range(0,len(cards),6):
+   part=cards[off:off+6];body="\n\n".join(part)
+   if off==0:body="\n".join(header)+body
    else:body=f"🏀 NBA {label}赛程（续 {off+1}-{off+len(part)}）\n\n"+body
    await u.message.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
-  log.exception("day schedule failed")
-  await u.message.reply_text("读取 SofaScore 赛程失败，请稍后再试。")
-
+  log.warning("day schedule failed: %s",e)
+  await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
 async def tomorrow(u,c):
  await show_day(u,1)
 
@@ -233,13 +289,7 @@ async def refresh(u,c):
  msg,kb=await render(m);await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
 async def init(app):
  global HTTP
- HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"})
- await app.bot.set_my_commands([
-  BotCommand("today","查看今天 NBA 赛程"),
-  BotCommand("tomorrow","查看明天 NBA 赛程"),
-  BotCommand("help","查看机器人使用说明"),
- ])
- await load()
+ HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
 async def shutdown(app):
  if HTTP:await HTTP.close()
 def main():
