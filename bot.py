@@ -55,10 +55,13 @@ def team_key(s):
   "toronto raptors":"raptors","denver nuggets":"nuggets","utah jazz":"jazz","houston rockets":"rockets"
  }.items():
   if phrase in t:return key
- return t
+ return ""
 
 ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
+def valid_nba_pair(a,b):
+ # 所有市场入口统一白名单：必须是两支不同的 NBA 30 队。
+ return bool(a and b and a in ANIMALS and b in ANIMALS and a!=b)
 def market_is_ended(m):
  # 搜索和赔率查询只保留未结束赛事；超过 5 小时的开赛市场视为过期，避免旧比赛残留。
  if bool(m.get("closed")):return True
@@ -274,6 +277,8 @@ async def load():
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
    start_at=ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or ""
    market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":False,"outcome_prices":arr(m.get("outcomePrices"))}
+   ta,tb=team_names(market);ka,kb=team_key(ta),team_key(tb)
+   if not valid_nba_pair(ka,kb):continue
    if market_is_ended(market):continue
    found[str(ids[0])]=market
  MARKETS=list(found.values())[:500];log.info("Loaded %d NBA winner markets (including closed)",len(MARKETS))
@@ -455,7 +460,9 @@ async def show_day(u,day_offset):
     dt=dt.astimezone(tz)
    except Exception:continue
    if dt.date()!=day:continue
-   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
+   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+   if not valid_nba_pair(ka,kb):continue
+   pair=frozenset((ka,kb))
    if pair not in official:
     official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
   if not official:
@@ -464,6 +471,7 @@ async def show_day(u,day_offset):
   market_by_pair={}
   for m in MARKETS:
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+   if not valid_nba_pair(ka,kb):continue
    pair=frozenset((ka,kb))
    if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
   games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
