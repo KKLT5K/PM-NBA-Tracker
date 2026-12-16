@@ -102,7 +102,7 @@ async def tomorrow(u,c):
    if pb is None and pa is not None: pb=1-pa
    lines.append(f"{i}. 明天{g['dt'].strftime('%H:%M').lstrip('0')} {cn(a)} vs {cn(b)}")
    lines.append(f"   {cn(a)} {fmt(pa)}｜{cn(b)} {fmt(pb)}")
-  await u.message.reply_text("\\n".join(lines))
+  await u.message.reply_text("\n".join(lines))
  except Exception as e:
   log.warning("tomorrow market schedule failed: %s",e)
   await u.message.reply_text("赛程读取失败，已记录错误，请稍后再试。")
