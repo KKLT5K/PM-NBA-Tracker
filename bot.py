@@ -80,7 +80,7 @@ async def schedule_source(day):
     if not stamp:continue
     dt=datetime.fromtimestamp(int(stamp),timezone.utc).astimezone(ZoneInfo("Asia/Shanghai"))
     if dt.date()!=day:continue
-    events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt}
+    events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":str((item.get("status") or {}).get("type") or "").lower(),"home_score":(item.get("homeScore") or {}).get("current"),"away_score":(item.get("awayScore") or {}).get("current") }
    if events:
     SCHEDULE_CACHE[date]={"at":datetime.now(timezone.utc),"events":events}
     log.info("SofaScore loaded %d NBA games for %s",len(events),date)
@@ -93,30 +93,54 @@ async def schedule_source(day):
 
 async def load():
  global MARKETS
- try:
-  d=await get(G+"/events",{"tag_id":TAG,"closed":"false","limit":100,"order":"startTime","ascending":"true"})
-  evs=d if isinstance(d,list) else d.get("events",[])
- except Exception as e:log.warning("NBA event lookup: %s",e);evs=[]
+ evs=[]
+ for closed in ("false","true"):
+  try:
+   d=await get(G+"/events",{"tag_id":TAG,"closed":closed,"limit":200,"order":"startTime","ascending":"true"})
+   batch=d if isinstance(d,list) else d.get("events",[])
+   evs.extend(batch)
+  except Exception as e:log.warning("NBA event lookup closed=%s: %s",closed,e)
  if not evs:
-  d=await get(G+"/events",{"closed":"false","limit":200,"order":"volume24hr","ascending":"false"})
-  evs=d if isinstance(d,list) else d.get("events",[])
-  evs=[e for e in evs if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower()]
+  for closed in ("false","true"):
+   try:
+    d=await get(G+"/events",{"closed":closed,"limit":300,"order":"volume24hr","ascending":"false"})
+    batch=d if isinstance(d,list) else d.get("events",[])
+    evs.extend(e for e in batch if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower())
+   except Exception as e:log.warning("NBA fallback event lookup: %s",e)
  found={}
  for ev in evs:
   title=ev.get("title") or ev.get("name") or "NBA"
   for m in ev.get("markets",[]) or []:
    q=m.get("question") or m.get("groupItemTitle") or title
-   if m.get("closed") or m.get("active") is False or EX.search(q):continue
+   if m.get("active") is False and not m.get("closed"):continue
+   if EX.search(q):continue
    ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
-   if not ids or not (re.search(r"\bvs\.?",q,re.I) or (len(out)>1 and out[0].lower() not in ("yes","no") and out[1].lower() not in ("yes","no"))):continue
-   found[str(ids[0])]={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or ""}
- MARKETS=list(found.values())[:300];log.info("Loaded %d NBA winner markets",len(MARKETS))
+   if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
+   found[str(ids[0])]={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or "","closed":bool(m.get("closed") or ev.get("closed"))}
+ MARKETS=list(found.values())[:500];log.info("Loaded %d NBA winner markets (including closed)",len(MARKETS))
+
 async def price(t):
  if not t:return None
  try:
   d=await get(C+"/price",{"token_id":t,"side":"BUY"});return float(d["price"]) if d.get("price") is not None else None
  except:return None
+OPEN_PRICE_CACHE={}
+async def opening_price(token):
+ if not token:return None
+ if token in OPEN_PRICE_CACHE:return OPEN_PRICE_CACHE[token]
+ try:
+  d=await get(C+"/prices-history",{"market":token,"interval":"max","fidelity":60})
+  hist=d.get("history",[]) if isinstance(d,dict) else []
+  hist=sorted((x for x in hist if x.get("p") is not None),key=lambda x:x.get("t",0))
+  value=float(hist[0]["p"]) if hist else None
+  OPEN_PRICE_CACHE[token]=value
+  return value
+ except Exception as e:
+  log.debug("Opening price unavailable: %s",e)
+  OPEN_PRICE_CACHE[token]=None
+  return None
+
 def fmt(p):return "—" if p is None else f"{p*100:.0f}¢"
 def alias(s):
  t=s.strip().lower()
@@ -132,66 +156,63 @@ async def render(m):
  return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
 async def start(u,c):await u.message.reply_text("🏀 PM NBA 大盘监控\n直接发送球队名查询，例如：掘金、湖人、凯尔特人。\n发送“明天”或 /tomorrow 查看明日比赛目录。\n/today 查看当前胜负盘。\n行情只显示两队胜负价格，可点刷新按钮。")
 async def today(u,c):
- await load();lines=["🏀 当前 NBA 胜负大盘"]
- for m in MARKETS[:30]:
-  a,b=team_names(m);lines.append(f"{cn(a)} vs {cn(b)}")
- await u.message.reply_text("\n".join(lines) if len(lines)>1 else "暂时没有找到 NBA 胜负盘。")
+ await show_day(u,0)
 
-async def tomorrow(u,c):
+async def show_day(u,day_offset):
  try:
   await load()
   tz=ZoneInfo("Asia/Shanghai")
-  day=datetime.now(tz).date()+timedelta(days=1)
+  day=datetime.now(tz).date()+timedelta(days=day_offset)
   official=await schedule_source(day)
-  games={}
-  for m in MARKETS:
-   raw=m.get("start_at")
-   if not raw:continue
-   try:
-    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-    dt=dt.astimezone(tz)
-   except Exception:continue
-   if dt.date()!=day:continue
-   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
-   pair=frozenset((ka,kb))
-   event=official.get(pair)
-   if event and abs((event["dt"]-dt).total_seconds())<=4*3600:
-    home=event["home"];game_dt=event["dt"]
-   else:
-    # Polymarket matchup ordering: right-hand team is treated as home when SofaScore is unavailable.
-    home=kb;game_dt=dt
-   if pair not in games or m["vol"]>games[pair]["m"]["vol"]:
-    games[pair]={"m":m,"dt":game_dt,"a":a,"b":b,"home":home,"away":ka if home==kb else kb}
-  if not games:
-   await u.message.reply_text(f"📅 {day.month}月{day.day}日暂时没有找到对应的 NBA 胜负大盘。")
+  if not official:
+   await u.message.reply_text("暂时无法从 SofaScore 读取当天赛程，请稍后再试。")
    return
+  market_by_pair={}
+  for m in MARKETS:
+   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+   pair=frozenset((ka,kb))
+   if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
+  games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
+  games.sort(key=lambda x:x["event"]["dt"])
+  if not games:
+   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
-  ordered=sorted(games.values(),key=lambda x:x["dt"])
-  header=[f"🏀 NBA 明日赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(ordered)} 场胜负大盘",""]
+  label="今日" if day_offset==0 else "明日"
+  header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
+  sem=asyncio.Semaphore(6)
+  async def get_prices(m):
+   if not m:return (None,None,None,None)
+   async with sem:
+    return await asyncio.gather(price(m["yes"]),price(m["no"]),opening_price(m["yes"]),opening_price(m["no"]))
+  vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
   cards=[]
-  for i,g in enumerate(ordered,1):
-   m=g["m"];a,b=team_names(m)
-   pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
-   if pb is None and pa is not None:pb=1-pa
-   ka,kb=team_key(a),team_key(b)
-   first=f"{ANIMALS.get(ka,'❔')} {cn(a)}"
-   second=f"{ANIMALS.get(kb,'❔')} {cn(b)}"
-   if ka==g["home"]:first="@"+first
-   elif kb==g["home"]:second="@"+second
-   else:continue
-   cards.append(f"{i:02d}　🕘 {g['dt'].strftime('%H:%M')}\n🔵 {first} {fmt(pa)}　🔴 {second} {fmt(pb)}")
-  for offset in range(0,len(cards),6):
-   part=cards[offset:offset+6]
-   body="\n\n".join(part)
-   if offset==0:
-    body="\n".join(header)+body
-   else:
-    body=f"🏀 NBA 明日赛程（续 {offset+1}-{offset+len(part)}）\n\n"+body
+  for i,(g,pv) in enumerate(zip(games,vals),1):
+   e=g["event"];m=g["m"];home=e["home"];away=e["away"]
+   home_txt="@"+f"{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
+   away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
+   if m:
+    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+    price_map={ka:(pv[0],pv[2]),kb:(pv[1],pv[3])}
+    h_now,h_open=price_map.get(home,(None,None));a_now,a_open=price_map.get(away,(None,None))
+   else:h_now=h_open=a_now=a_open=None
+   status=e.get("status","")
+   state="🏁 已结束" if status=="finished" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始")
+   score=""
+   if status=="finished" or status in ("inprogress","live"):
+    hs=e.get("home_score");ascore=e.get("away_score")
+    if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
+   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}\\n开盘：{fmt(a_open)} / {fmt(h_open)}")
+  for off in range(0,len(cards),6):
+   part=cards[off:off+6];body="\\n\\n".join(part)
+   if off==0:body="\\n".join(header)+body
+   else:body=f"🏀 NBA {label}赛程（续 {off+1}-{off+len(part)}）\\n\\n"+body
    await u.message.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
-  log.warning("tomorrow market schedule failed: %s",e)
+  log.warning("day schedule failed: %s",e)
   await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
+async def tomorrow(u,c):
+ await show_day(u,1)
+
 async def search(u,c):
  raw=(u.message.text or "").strip()
  if not raw:return
