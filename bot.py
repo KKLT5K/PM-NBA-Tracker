@@ -51,6 +51,41 @@ def team_key(s):
  return t
 ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
+async def espn_schedule_source(day):
+ # ESPN 公开比分接口作为 SofaScore 被云端拒绝访问时的备用数据源。
+ events={}
+ tz=ZoneInfo("Asia/Shanghai")
+ for d in (day-timedelta(days=1),day,day+timedelta(days=1)):
+  try:
+   payload=await get("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",{"dates":d.strftime("%Y%m%d"),"limit":500})
+   for item in payload.get("events",[]):
+    raw=item.get("date")
+    if not raw:continue
+    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00")).astimezone(tz)
+    if dt.date()!=day:continue
+    comps=item.get("competitions") or []
+    if not comps:continue
+    comp=comps[0]
+    competitors=comp.get("competitors") or []
+    away=next((x for x in competitors if x.get("homeAway")=="away"),None)
+    home=next((x for x in competitors if x.get("homeAway")=="home"),None)
+    if not away or not home:continue
+    ka=team_key((away.get("team") or {}).get("displayName") or (away.get("team") or {}).get("name",""))
+    kh=team_key((home.get("team") or {}).get("displayName") or (home.get("team") or {}).get("name",""))
+    if ka not in ANIMALS or kh not in ANIMALS:continue
+    st=((comp.get("status") or item.get("status") or {}).get("type") or {})
+    state=str(st.get("state") or "").lower()
+    status="finished" if st.get("completed") or state=="post" else ("inprogress" if state=="in" else "")
+    def score_num(v):
+     try:return int(float(v))
+     except (TypeError,ValueError):return None
+    hs=score_num(home.get("score"));aws=score_num(away.get("score"))
+    events[frozenset((ka,kh))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":hs,"away_score":aws}
+  except Exception as e:
+   log.warning("ESPN scoreboard request failed for %s: %s",d,e)
+ if events:log.info("ESPN loaded %d NBA games for Beijing date %s",len(events),day)
+ return events
+
 async def schedule_source(day):
  cached=SCHEDULE_CACHE.get(day.isoformat())
  if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<300:return cached["events"]
@@ -91,11 +126,14 @@ async def schedule_source(day):
     events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":hs,"away_score":aws}
   except Exception as e:
    last=e;log.warning("SofaScore schedule request failed for %s: %s",date,e)
+ if not events:
+  log.warning("SofaScore returned no games for Beijing date %s; last error: %s; trying ESPN",day,last)
+  events=await espn_schedule_source(day)
  if events:
   SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events}
-  log.info("SofaScore loaded %d NBA games for Beijing date %s",len(events),day)
+  log.info("Loaded %d NBA games for Beijing date %s",len(events),day)
   return events
- log.warning("SofaScore returned no games for Beijing date %s; last error: %s",day,last)
+ log.warning("No schedule provider returned games for Beijing date %s",day)
  return {}
 
 async def load():
@@ -180,37 +218,104 @@ async def render(m):
 async def start(u,c):await u.message.reply_text("🏀 PM NBA 大盘监控\n直接发送球队名查询，例如：掘金、湖人、凯尔特人。\n发送“明天”或 /tomorrow 查看明日比赛目录。\n/today 查看当前胜负盘。\n行情只显示两队胜负价格，可点刷新按钮。")
 async def today(u,c):
  try:
+  await load()
   tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()
   games=await schedule_source(day)
   if not games:
-   await u.message.reply_text("SofaScore 暂时没有返回今天的 NBA 比赛数据，请稍后再试。")
+   await u.message.reply_text("暂时无法取得今日 NBA 赛程和比分，请稍后再试。")
    return
+  market_by_pair={}
+  for m in MARKETS:
+   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
+   pair=frozenset((ka,kb))
+   if ka not in ANIMALS or kb not in ANIMALS:continue
+   raw=m.get("start_at")
+   if raw:
+    try:
+     md=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+     if md.tzinfo is None:md=md.replace(tzinfo=timezone.utc)
+     if md.astimezone(tz).date()!=day:continue
+    except Exception:pass
+   if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:
+    market_by_pair[pair]=m
   ordered=sorted(games.values(),key=lambda e:e["dt"])
   cards=[]
   for i,e in enumerate(ordered,1):
    home=e["home"];away=e["away"];status=e.get("status","")
    hs=e.get("home_score");aws=e.get("away_score")
-   finished=status=="finished";live=status in ("inprogress","live")
-   state="🏁已结束" if finished else ("🔴进行中" if live else "🕘未开始")
-   if hs is not None and aws is not None and (finished or live):
-    if finished:
+   time=e["dt"].strftime("%H:%M")
+   away_name=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
+   home_name=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
+   live=status in ("inprogress","live")
+   if status=="finished":
+    if hs is not None and aws is not None:
      away_mark="✅" if aws>hs else ("❌" if aws<hs else "➖")
      home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
-    else:away_mark=home_mark=""
-    away_score=f" {aws}{away_mark}";home_score=f" {hs}{home_mark}"
-   else:away_score=home_score=""
-   away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}{away_score}"
-   home_txt=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}{home_score}"
-   cards.append(f"{i:02d}　{state}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt}　{home_txt}")
+     line=f"{away_name} {aws} {away_mark}　{home_name} {hs} {home_mark}"
+    else:
+     line=f"{away_name} 比分暂缺　{home_name}"
+    cards.append((f"{i:02d}　🏁已结束　🕘 {time}\n{line}",None))
+   elif live:
+    m=market_by_pair.get(frozenset((away,home)))
+    if m:
+     a,b=team_names(m);pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+     price_map={team_key(a):pa,team_key(b):pb}
+     if price_map.get(home) is None and price_map.get(away) is not None:
+      price_map[home]=1-price_map[away]
+     if price_map.get(away) is None and price_map.get(home) is not None:
+      price_map[away]=1-price_map[home]
+     line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
+     cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",m.get("id") or ""))
+    else:
+     line=f"{away_name} 赔率暂不可用　{home_name}"
+     cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",None))
+   else:
+    cards.append((f"{i:02d}　🕘未开始　🕘 {time}\n{away_name}　{home_name}",None))
   for off in range(0,len(cards),6):
-   part=cards[off:off+6];body="\n\n".join(part)
-   if off==0:body="🏀 NBA 今日赛程\n\n"+body
-   else:body=f"🏀 NBA 今日赛程（续 {off+1}-{off+len(part)}）\n\n"+body
-   await u.message.reply_text(body,disable_web_page_preview=True)
+   part=cards[off:off+6]
+   body="\n\n".join(x[0] for x in part)
+   if off==0:body=f"🏀 NBA 今日赛程  日期📅{day.isoformat()}\n\n"+body
+   else:body=f"🏀 NBA 今日赛程（续 {off+1}-{off+len(part)}）  日期📅{day.isoformat()}\n\n"+body
+   buttons=[]
+   for block,market_id in part:
+    if market_id:
+     teamline=block.split("\n",1)[1]
+     names=re.findall(r"\s([^\s　]+)(?:\s[0-9]+¢)?",teamline)
+     label="🔄刷新赔率"
+     buttons.append([InlineKeyboardButton(label,callback_data="g:"+str(market_id))])
+   markup=InlineKeyboardMarkup(buttons) if buttons else None
+   await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
  except Exception:
-  log.exception("today SofaScore schedule failed")
-  await u.message.reply_text("读取 SofaScore 今日赛程失败，请稍后再试。")
+  log.exception("today schedule failed")
+  await u.message.reply_text("读取今日 NBA 赛程失败，请稍后再试。")
+
+async def refresh_live(u,c):
+ q=u.callback_query
+ await q.answer("正在刷新实时赔率…")
+ await load()
+ market_id=q.data[2:]
+ m=next((x for x in MARKETS if x.get("id")==market_id),None)
+ if not m:
+  await q.answer("市场已更新，请重新发送 /today",show_alert=True)
+  return
+ a,b=team_names(m)
+ pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+ ka,kb=team_key(a),team_key(b)
+ if pb is None and pa is not None:pb=1-pa
+ line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
+ old=q.message.text or ""
+ lines=old.split("\n")
+ replaced=False
+ for idx,textline in enumerate(lines):
+  if cn(a) in textline and cn(b) in textline and ("¢" in textline or "赔率暂不可用" in textline):
+   lines[idx]=line
+   replaced=True
+   break
+ if not replaced:
+  await q.answer("这场比赛的赛程行已变化，请重新发送 /today",show_alert=True)
+  return
+ await q.edit_message_text("\n".join(lines),reply_markup=q.message.reply_markup,disable_web_page_preview=True)
 
 async def show_day(u,day_offset):
  try:
@@ -307,5 +412,5 @@ def main():
  if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
  app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
  app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
- app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
+ app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh_live,pattern=r"^g:"));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
 if __name__=="__main__":main()
