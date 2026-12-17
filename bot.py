@@ -1,7 +1,7 @@
 import os,json,re,logging,asyncio,aiohttp
 from datetime import datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
-from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
+from telegram import BotCommand,Update,InlineKeyboardButton,InlineKeyboardMarkup
 from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQueryHandler,ContextTypes,filters
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
@@ -220,7 +220,40 @@ async def render(m,prices=None):
  key=m["id"] or m["yes"]
  if len(key)>55:key=m["yes"][:45]
  return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
-async def start(u,c):await u.message.reply_text("🏀 PM NBA 大盘监控\n直接发送球队名查询，例如：掘金、湖人、凯尔特人。\n发送“明天”或 /tomorrow 查看明日比赛目录。\n/today 查看当前胜负盘。\n行情只显示两队胜负价格，可点刷新按钮。")
+async def start(u,c):
+ text="🏀 PM NBA 赔率终端\\n\\n📅 北京时间\\n🟢 机器人运行正常\\n🔗 数据来源：Polymarket\\n\\n选择功能，或直接发送球队名称查询。"
+ keyboard=InlineKeyboardMarkup([
+  [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
+  [InlineKeyboardButton("🔎 球队查询",callback_data="p:search"),InlineKeyboardButton("🔄 刷新赔率",callback_data="p:refresh")],
+ ])
+ await u.message.reply_text(text,reply_markup=keyboard)
+async def panel_action(u,c):
+ q=u.callback_query
+ action=q.data[2:]
+ await q.answer()
+ if action=="today":
+  class PanelUpdate: pass
+  fake=PanelUpdate();fake.message=q.message
+  await today(fake,c)
+ elif action=="tomorrow":
+  class PanelUpdate: pass
+  fake=PanelUpdate();fake.message=q.message
+  await show_day(fake,1)
+ elif action=="search":
+  await q.message.reply_text("请直接发送球队名称，例如：76人、7、人、森林狼、狼。")
+ elif action=="refresh":
+  try:
+   await load()
+   sem=asyncio.Semaphore(8)
+   async def check(token):
+    async with sem:return await polymarket_display_price(token)
+   tokens=[t for m in MARKETS for t in (m.get("yes"),m.get("no")) if t]
+   results=await asyncio.gather(*(check(t) for t in tokens))
+   ok=sum(x is not None for x in results)
+   await q.message.reply_text(f"✅ 赔率刷新完成\\n有效盘口：{ok}/{len(tokens)}\\n市场数据：{len(MARKETS)} 场")
+  except Exception:
+   log.exception("panel refresh failed")
+   await q.message.reply_text("⚠️ 刷新失败，请稍后重试。")
 async def today(u,c):
  try:
   await load()
@@ -471,11 +504,17 @@ async def refresh(u,c):
 async def init(app):
  global HTTP
  HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
+ await app.bot.set_my_commands([
+  BotCommand("start","打开控制面板"),
+  BotCommand("today","查看今日赛程"),
+  BotCommand("tomorrow","查看明日赛程"),
+  BotCommand("help","查看使用帮助"),
+ ])
 async def shutdown(app):
  if HTTP:await HTTP.close()
 def main():
  if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
  app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
- app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
+ app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CallbackQueryHandler(panel_action,pattern=r"^p:"));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
  app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh_live,pattern=r"^g:"));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
 if __name__=="__main__":main()
