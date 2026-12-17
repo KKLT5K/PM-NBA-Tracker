@@ -328,7 +328,7 @@ async def today(u,c):
    if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
-   await u.message.reply_text('<pre>'+body+'</pre>',parse_mode='HTML',reply_markup=markup,disable_web_page_preview=True)
+   await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
  except Exception:
   log.exception("today schedule failed")
   await u.message.reply_text("读取今日 NBA 赛程失败，请稍后再试。")
