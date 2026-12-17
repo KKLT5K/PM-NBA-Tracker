@@ -196,6 +196,10 @@ def alias(s):
  t=s.strip().lower()
  for a in sorted(ALIASES,key=len,reverse=True):
   if a in t:return ALIASES[a]
+ # 30 支球队中文全名支持任意连续片段搜索，例如“森林”匹配森林狼、“尔特”匹配凯尔特人。
+ if t:
+  matches=[key for key,name in CN.items() if t in name.lower()]
+  if len(matches)==1:return matches[0]
  return t
 async def render(m,prices=None):
  a,b=team_names(m)
