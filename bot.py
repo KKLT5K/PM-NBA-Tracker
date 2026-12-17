@@ -451,7 +451,7 @@ async def refresh_live(u,c):
   if not replaced:
    await q.answer("⚠️ 这场比赛的赛程行已变化，请重新发送 /today 查询。")
    return
-  updated_text="\\n".join(lines)
+  updated_text="\n".join(lines)
   if updated_text!=old:
    await q.edit_message_text(updated_text,reply_markup=markup,disable_web_page_preview=True)
   await q.answer("✅ 赔率更新成功")
