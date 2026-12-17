@@ -293,40 +293,39 @@ async def today(u,c):
      line=f"{away_name} {aws} {away_mark}　{home_name} {hs} {home_mark}"
     else:
      line=f"{away_name} 比分暂缺　{home_name}"
-    cards.append((f"{i:02d}　🏁已结束　🕘 {time}\n{line}",None))
+    cards.append((f"{i:02d}  🏁 已结束 · {time}\n{line}",None))
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
-     cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",m.get("id") or ""))
+     cards.append((f"{i:02d}  🔴 进行中 · {time}\n{line}",m.get("id") or ""))
     else:
      line=f"{away_name} 赔率暂不可用　{home_name}"
-     cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",None))
+     cards.append((f"{i:02d}  🔴 进行中 · {time}\n{line}",None))
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
-     cards.append((f"{i:02d}　🕘未开始　🕘 {time}\n{line}",m.get("id") or ""))
+     cards.append((f"{i:02d}  🕒 未开始 · {time}\n{line}",m.get("id") or ""))
     else:
      line=f"{away_name} 赔率暂不可用　{home_name}"
-     cards.append((f"{i:02d}　🕘未开始　🕘 {time}\n{line}",None))
+     cards.append((f"{i:02d}  🕒 未开始 · {time}\n{line}",None))
   for off in range(0,len(cards),6):
    part=cards[off:off+6]
-   body="\n\n".join(x[0] for x in part)
+   body="\n──────────────\n".join(x[0] for x in part)
    if off==0:body=f"🏀 NBA 今日赛程  日期📅{day.isoformat()}\n\n"+body
    else:body=f"🏀 NBA 今日赛程（续 {off+1}-{off+len(part)}）  日期📅{day.isoformat()}\n\n"+body
-   buttons=[]
+   button_items=[]
    for block,market_id in part:
     if market_id:
      teamline=block.split("\n",1)[1]
-     parts=teamline.split()
-     team_label=parts[1] if len(parts)>1 else "比赛"
-     label=f"🔄刷新{team_label}赔率"
-     buttons.append([InlineKeyboardButton(label,callback_data="g:"+str(market_id))])
+     team_label=teamline.split()[1] if len(teamline.split())>1 else "比赛"
+     button_items.append(InlineKeyboardButton(f"🔄 {team_label}",callback_data="g:"+str(market_id)))
+   buttons=[button_items[i:i+2] for i in range(0,len(button_items),2)]
    markup=InlineKeyboardMarkup(buttons) if buttons else None
    await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
  except Exception:
@@ -352,9 +351,15 @@ async def refresh_live(u,c):
   line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
   lines=old.split("\n")
   replaced=False
-  for idx,textline in enumerate(lines):
-   if cn(a) in textline and cn(b) in textline and ("¢" in textline or "赔率暂不可用" in textline):
-    lines[idx]=line
+  for idx in range(len(lines)-1):
+   if (cn(a) in lines[idx] and cn(b) in lines[idx+1]) or (cn(b) in lines[idx] and cn(a) in lines[idx+1]):
+    for pos in (idx,idx+1):
+     team_key_here=ka if cn(a) in lines[pos] else kb
+     team_name_here=cn(a) if team_key_here==ka else cn(b)
+     team_price_here=pa if team_key_here==ka else pb
+     animal_here=ANIMALS.get(team_key_here,"❔")
+     away_marker="@" if "@" in lines[pos] else ""
+     lines[pos]=f"{animal_here} {away_marker}{team_name_here} {fmt(team_price_here)}"
     replaced=True
     break
   if not replaced:
