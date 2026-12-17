@@ -330,7 +330,7 @@ async def render(m):
  official_away=m.get("_official_away")
  if official_home and official_away and team_key(a)==official_home and team_key(b)==official_away:
   a,b=b,a;pa,pb=pb,pa
- if pb is None and pa is not None:pb=1-pa
+ # 不用一方价格反推另一方；两边报价必须分别从 Polymarket 取得。
  raw=m.get("start_at","")
  try:
   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
@@ -544,45 +544,21 @@ async def search(u,c):
   if qkey in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
    hits.append(m)
  if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
- # 官方赛程是唯一裁判：市场必须同时匹配球队双方、比赛日期和开赛时间。
- # 不允许“官方赛程没匹配上就退回任意市场”，否则会把同队另一场比赛错发出来。
- tz=ZoneInfo("Asia/Shanghai");today_day=datetime.now(tz).date();official={}
- for offset in (0,1,2):
-  day_events=await schedule_source(today_day+timedelta(days=offset),allow_market_fallback=False)
-  for pair,event in day_events.items():
-   if qkey in pair:official[pair]=event
- if not official:
-  await u.message.reply_text(f"暂时无法用 NBA 官方赛程核实“{raw}”的比赛，请稍后重试；为避免报错，本次不展示未经核实的市场。")
-  return
- verified=[]
- for m in hits:
-  a,b=team_names(m);pair=frozenset((team_key(a),team_key(b)))
-  event=official.get(pair)
-  if not event:continue
+ # 完全以 Polymarket 当前开放的胜负市场为准，不调用 NBA 官方赛程核验。
+ # 同一球队有多个市场时：优先最近的未开赛市场；若已开赛，则选最近开赛且仍开放的市场；最后按流动性、成交量排序。
+ tz=ZoneInfo("Asia/Shanghai");now=datetime.now(timezone.utc)
+ def market_rank(m):
   raw_start=m.get("start_at") or ""
   try:
-   md=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
-   if md.tzinfo is None:md=md.replace(tzinfo=timezone.utc)
-   md=md.astimezone(tz)
-   # Polymarket 市场时间必须与官方比赛时间在 2 小时内，防止旧场次/错误对手混入。
-   if abs((md-event["dt"]).total_seconds())>7200:continue
+   dt=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
+   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+   seconds=(dt.astimezone(timezone.utc)-now).total_seconds()
+   if seconds>=0:return (0,seconds,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   return (1,abs(seconds),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
   except Exception:
-   continue
-  m["_official_home"]=event["home"];m["_official_away"]=event["away"]
-  verified.append(m)
- if not verified:
-  await u.message.reply_text(f"找到“{raw}”相关市场，但对手或开赛时间与 NBA 官方赛程不一致。为避免错误报价，本次不展示该市场。")
-  return
- # 多个同一场次市场时，优先开赛时间最接近官方赛程者，再按流动性排序。
- def market_distance(m):
-  try:
-   md=datetime.fromisoformat(str(m.get("start_at") or "").replace("Z","+00:00"))
-   if md.tzinfo is None:md=md.replace(tzinfo=timezone.utc)
-   pair=frozenset((team_key(team_names(m)[0]),team_key(team_names(m)[1])))
-   return abs((md.astimezone(tz)-official[pair]["dt"]).total_seconds())
-  except Exception:return float("inf")
- verified.sort(key=lambda m:(market_distance(m),-float(m.get("liq") or 0),-float(m.get("vol") or 0)))
- msg,kb=await render(verified[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+   return (2,0,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+ hits.sort(key=market_rank)
+ msg,kb=await render(hits[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
 async def refresh(u,c):
  q=u.callback_query
  await q.answer("🔄 正在刷新赔率…")
