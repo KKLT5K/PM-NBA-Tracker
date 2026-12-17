@@ -420,160 +420,57 @@ async def today(u,c):
 
 async def refresh_live(u,c):
  q=u.callback_query
- await q.answer("正在刷新实时赔率…")
- await load()
- market_id=q.data[2:]
- m=next((x for x in MARKETS if x.get("id")==market_id),None)
- if not m:
-  await q.message.reply_text("市场已更新，请重新发送 /today 查询。")
-  return
- a,b=team_names(m)
- pa,pb=market_prices(m)
- ka,kb=team_key(a),team_key(b)
- line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
  old=q.message.text or ""
- lines=old.split("\n")
- replaced=False
- for idx,textline in enumerate(lines):
-  if cn(a) in textline and cn(b) in textline and ("¢" in textline or "赔率暂不可用" in textline):
-   lines[idx]=line
-   replaced=True
-   break
- if not replaced:
-  await q.message.reply_text("这场比赛的赛程行已变化，请重新发送 /today 查询。")
-  return
- await q.edit_message_text("\n".join(lines),reply_markup=q.message.reply_markup,disable_web_page_preview=True)
-
-async def show_day(u,day_offset):
+ markup=q.message.reply_markup
+ await q.answer("🔄 正在刷新赔率…")
+ await q.edit_message_text("🔄 正在刷新赔率…\n正在同步 Polymarket 最新报价，请稍候。")
  try:
   await load()
-  tz=ZoneInfo("Asia/Shanghai")
-  day=datetime.now(tz).date()+timedelta(days=day_offset)
-  official=await schedule_source(day)
-  # SofaScore is the preferred source. If it blocks the cloud server, fall back to Polymarket's own matchup/time and the user's right-side-home convention.
-  for m in MARKETS:
-   raw=m.get("start_at")
-   if not raw:continue
-   try:
-    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-    dt=dt.astimezone(tz)
-   except Exception:continue
-   if dt.date()!=day:continue
-   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
-   if not valid_nba_pair(ka,kb):continue
-   pair=frozenset((ka,kb))
-   if pair not in official:
-    official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
-  if not official:
-   await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
+  market_id=q.data[2:]
+  m=next((x for x in MARKETS if x.get("id")==market_id),None)
+  if not m:
+   await q.edit_message_text("⚠️ 刷新失败\n市场已更新，请重新发送 /today 查询。")
    return
-  market_by_pair={}
-  for m in MARKETS:
-   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
-   if not valid_nba_pair(ka,kb):continue
-   pair=frozenset((ka,kb))
-   if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
-  games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
-  games.sort(key=lambda x:x["event"]["dt"])
-  if not games:
-   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
-  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
-  label="今日" if day_offset==0 else "明日"
-  header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
-  sem=asyncio.Semaphore(6)
-  async def get_prices(m):
-   if not m:return (None,None)
-   return market_prices(m)
-  vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
-  cards=[]
-  for i,(g,pv) in enumerate(zip(games,vals),1):
-   e=g["event"];m=g["m"];home=e["home"];away=e["away"]
-   home_txt="@"+f"{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
-   away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
-   if m:
-    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
-    price_map={ka:pv[0],kb:pv[1]}
-    h_now=price_map.get(home);a_now=price_map.get(away)
-   else:h_now=a_now=None
-   status=e.get("status","")
-   state="🏁 已结束" if status=="finished" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始")
-   score=""
-   if status=="finished" or status in ("inprogress","live"):
-    hs=e.get("home_score");ascore=e.get("away_score")
-    if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
-   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}")
-  for off in range(0,len(cards),6):
-   part=cards[off:off+6];body="\n\n".join(part)
-   if off==0:body="\n".join(header)+body
-   else:body=f"🏀 NBA {label}赛程（续 {off+1}-{off+len(part)}）\n\n"+body
-   await u.message.reply_text(body,disable_web_page_preview=True)
- except Exception as e:
-  log.warning("day schedule failed: %s",e)
-  await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
-async def tomorrow(u,c):
- await show_day(u,1)
+  a,b=team_names(m)
+  pa,pb=market_prices(m)
+  ka,kb=team_key(a),team_key(b)
+  line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
+  lines=old.split("\n")
+  replaced=False
+  for idx,textline in enumerate(lines):
+   if cn(a) in textline and cn(b) in textline and ("¢" in textline or "赔率暂不可用" in textline):
+    lines[idx]=line
+    replaced=True
+    break
+  if not replaced:
+   await q.edit_message_text("⚠️ 刷新失败\n这场比赛的赛程行已变化，请重新发送 /today 查询。")
+   return
+  stamp=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%H:%M:%S")
+  lines.extend(["",f"✅ 赔率更新成功　🕒 {stamp}","📊 已更新 1 场比赛"])
+  await q.edit_message_text("\n".join(lines),reply_markup=markup,disable_web_page_preview=True)
+ except Exception:
+  log.exception("today odds refresh failed")
+  await q.edit_message_text("⚠️ 刷新失败\n暂时无法取得最新赔率，请稍后重试。")
 
-async def search(u,c):
- raw=(u.message.text or "").strip()
- if not raw:return
- if raw in ("今天","今日","今天比赛","今天赛程","今日赛程","今日比赛","今天比赛列表"):
-  await today(u,c);return
- if raw in ("明天","明日","明天比赛","明天赛程","明日赛程","明日比赛","明天比赛列表","明日比赛列表","赛程","比赛目录"):
-  await tomorrow(u,c);return
- q=alias(raw);qkey=team_key(q);await load()
- # 只按标准化后的球队 key 精确匹配双方，不能在整段标题里做子字符串搜索。
- hits=[]
- for m in MARKETS:
-  if market_is_ended(m):continue
-  a,b=team_names(m);ka,kb=team_key(a),team_key(b)
-  if qkey in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
-   hits.append(m)
- if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
- # 官方赛程是唯一裁判：市场必须同时匹配球队双方、比赛日期和开赛时间。
- # 不允许“官方赛程没匹配上就退回任意市场”，否则会把同队另一场比赛错发出来。
- tz=ZoneInfo("Asia/Shanghai");today_day=datetime.now(tz).date();official={}
- for offset in (0,1,2):
-  day_events=await schedule_source(today_day+timedelta(days=offset))
-  for pair,event in day_events.items():
-   if qkey in pair:official[pair]=event
- if not official:
-  await u.message.reply_text(f"暂时无法用 NBA 官方赛程核实“{raw}”的比赛，请稍后重试；为避免报错，本次不展示未经核实的市场。")
-  return
- verified=[]
- for m in hits:
-  a,b=team_names(m);pair=frozenset((team_key(a),team_key(b)))
-  event=official.get(pair)
-  if not event:continue
-  raw_start=m.get("start_at") or ""
-  try:
-   md=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
-   if md.tzinfo is None:md=md.replace(tzinfo=timezone.utc)
-   md=md.astimezone(tz)
-   # Polymarket 市场时间必须与官方比赛时间在 2 小时内，防止旧场次/错误对手混入。
-   if abs((md-event["dt"]).total_seconds())>7200:continue
-  except Exception:
-   continue
-  m["_official_home"]=event["home"];m["_official_away"]=event["away"]
-  verified.append(m)
- if not verified:
-  await u.message.reply_text(f"找到“{raw}”相关市场，但对手或开赛时间与 NBA 官方赛程不一致。为避免错误报价，本次不展示该市场。")
-  return
- # 多个同一场次市场时，优先开赛时间最接近官方赛程者，再按流动性排序。
- def market_distance(m):
-  try:
-   md=datetime.fromisoformat(str(m.get("start_at") or "").replace("Z","+00:00"))
-   if md.tzinfo is None:md=md.replace(tzinfo=timezone.utc)
-   pair=frozenset((team_key(team_names(m)[0]),team_key(team_names(m)[1])))
-   return abs((md.astimezone(tz)-official[pair]["dt"]).total_seconds())
-  except Exception:return float("inf")
- verified.sort(key=lambda m:(market_distance(m),-float(m.get("liq") or 0),-float(m.get("vol") or 0)))
- msg,kb=await render(verified[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
 async def refresh(u,c):
- q=u.callback_query;await q.answer("正在刷新…");await load();key=q.data[2:]
- m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
- if not m:await q.edit_message_text("市场已更新，请重新发送球队名查询。");return
- msg,kb=await render(m);await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+ q=u.callback_query
+ await q.answer("🔄 正在刷新赔率…")
+ await q.edit_message_text("🔄 正在刷新赔率…\n正在同步 Polymarket 最新报价，请稍候。")
+ try:
+  await load()
+  key=q.data[2:]
+  m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
+  if not m:
+   await q.edit_message_text("⚠️ 刷新失败\n市场已更新，请重新发送球队名查询。")
+   return
+  msg,kb=await render(m)
+  stamp=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%H:%M:%S")
+  msg+=f"\n\n✅ 赔率更新成功\n🕒 更新时间：{stamp}\n📊 已更新 1 场比赛"
+  await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+ except Exception:
+  log.exception("market odds refresh failed")
+  await q.edit_message_text("⚠️ 刷新失败\n暂时无法取得最新赔率，请稍后重试。")
+
 async def init(app):
  global HTTP
  HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
