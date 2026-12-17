@@ -187,6 +187,12 @@ def market_prices(m):
  while len(parsed)<2:parsed.append(None)
  return parsed[0],parsed[1]
 
+def display_width(s):
+ import unicodedata
+ return sum(2 if unicodedata.east_asian_width(ch) in ('F','W') or ord(ch)>=0x1F000 else 1 for ch in str(s) if not unicodedata.combining(ch))
+def team_row(name,p):
+ name=str(name)
+ return name+' '*max(0,16-display_width(name))+str(p if p is not None else '—').rjust(5)
 def fmt(p):
  if p is None:return "—"
  from decimal import Decimal,ROUND_HALF_UP
@@ -292,17 +298,17 @@ async def today(u,c):
      home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
      line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
     else:
-     line=f"{away_name}  比分暂缺\n{home_name}"
+     line=team_row(away_name,'比分暂缺')+'\n'+team_row(home_name,'—')
     cards.append((f"{i:02d}  ·  {time}  ·  🏁 已结束\n{line}",None))
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
-     line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
+     line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
      cards.append((f"{i:02d}  ·  {time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
     else:
-     line=f"{away_name}  赔率暂不可用\n{home_name}"
+     line=team_row(away_name,'赔率暂不可用')+'\n'+team_row(home_name,'—')
      cards.append((f"{i:02d}  ·  {time}  ·  🔴 进行中\n{line}",None))
    else:
     m=market_by_pair.get(frozenset((away,home)))
@@ -320,7 +326,7 @@ async def today(u,c):
    if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
-   await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+   await u.message.reply_text('<pre>'+body+'</pre>',parse_mode='HTML',reply_markup=markup,disable_web_page_preview=True)
  except Exception:
   log.exception("today schedule failed")
   await u.message.reply_text("读取今日 NBA 赛程失败，请稍后再试。")
