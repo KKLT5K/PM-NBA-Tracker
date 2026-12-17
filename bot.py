@@ -441,11 +441,13 @@ async def refresh_live(u,c):
  old=q.message.text or ""
  markup=q.message.reply_markup
  try:
-  await load()
   market_id=q.data[2:]
   m=next((x for x in MARKETS if x.get("id")==market_id),None)
   if not m:
-   await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。" if not MARKETS else "⚠️ 市场已更新，请重新发送 /today 查询。")
+   await load()
+   m=next((x for x in MARKETS if x.get("id")==market_id),None)
+  if not m:
+   await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。")
    return
   a,b=team_names(m)
   pa,pb=await asyncio.gather(require_live_price(m["yes"]),require_live_price(m["no"]))
@@ -462,8 +464,13 @@ async def refresh_live(u,c):
    await q.answer("⚠️ 这场比赛的赛程行已变化，请重新发送 /today 查询。")
    return
   updated_text="\n".join(lines)
+  # Telegram 返回的 message.text 是解析后的纯文本；这里直接编辑更新行，若内容未变则不发编辑请求。
   if updated_text!=old:
-   await q.edit_message_text(updated_text,reply_markup=markup,disable_web_page_preview=True)
+   try:
+    await q.edit_message_text(updated_text,reply_markup=markup,disable_web_page_preview=True)
+   except Exception as edit_error:
+    if "Message is not modified" not in str(edit_error):
+     raise
   await q.answer("✅ 赔率更新成功")
  except Exception:
   log.exception("today odds refresh failed")
@@ -573,17 +580,26 @@ async def refresh(u,c):
  old=q.message.text or ""
  markup=q.message.reply_markup
  try:
-  await load()
   key=q.data[2:]
   m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
   if not m:
-   await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。" if not MARKETS else "⚠️ 市场已更新，请重新发送球队名查询。")
+   await load()
+   m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
+  if not m:
+   await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。")
    return
   pa,pb=await asyncio.gather(require_live_price(m["yes"]),require_live_price(m["no"]))
   a,b=team_names(m)
   msg,kb=await render(m,(pa,pb))
-  if msg!=old:
-   await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+  # Telegram 的旧消息文本是解析后的纯文本，而 msg 含 Markdown 标记；先规范化后比较，避免无变化时触发 BadRequest。
+  plain_msg=msg.replace("**","")
+  plain_msg=re.sub(r"\[([^\]]+)\]\([^)]+\)",r"\1",plain_msg)
+  if plain_msg!=old:
+   try:
+    await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+   except Exception as edit_error:
+    if "Message is not modified" not in str(edit_error):
+     raise
   await q.answer("✅ 赔率更新成功")
  except Exception:
   log.exception("market odds refresh failed")
