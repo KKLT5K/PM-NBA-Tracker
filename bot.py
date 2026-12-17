@@ -221,7 +221,7 @@ async def render(m,prices=None):
  if len(key)>55:key=m["yes"][:45]
  return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
 async def start(u,c):
- text="🏀 PM NBA 赔率终端\\n\\n📅 北京时间\\n🟢 机器人运行正常\\n🔗 数据来源：Polymarket\\n\\n选择功能，或直接发送球队名称查询。"
+ text="🏀 PM NBA 赔率终端\n\n📅 北京时间\n🟢 机器人运行正常\n🔗 数据来源：Polymarket\n\n选择功能，或直接发送球队名称查询。"
  keyboard=InlineKeyboardMarkup([
   [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
   [InlineKeyboardButton("🔎 球队查询",callback_data="p:search"),InlineKeyboardButton("🔄 刷新赔率",callback_data="p:refresh")],
@@ -250,7 +250,7 @@ async def panel_action(u,c):
    tokens=[t for m in MARKETS for t in (m.get("yes"),m.get("no")) if t]
    results=await asyncio.gather(*(check(t) for t in tokens))
    ok=sum(x is not None for x in results)
-   await q.message.reply_text(f"✅ 赔率刷新完成\\n有效盘口：{ok}/{len(tokens)}\\n市场数据：{len(MARKETS)} 场")
+   await q.message.reply_text(f"✅ 赔率刷新完成\n有效盘口：{ok}/{len(tokens)}\n市场数据：{len(MARKETS)} 场")
   except Exception:
    log.exception("panel refresh failed")
    await q.message.reply_text("⚠️ 刷新失败，请稍后重试。")
