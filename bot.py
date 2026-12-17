@@ -220,15 +220,57 @@ async def render(m,prices=None):
  key=m["id"] or m["yes"]
  if len(key)>55:key=m["yes"][:45]
  return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
-async def start(u,c):await u.message.reply_text("🏀 PM NBA 大盘监控\n直接发送球队名查询，例如：掘金、湖人、凯尔特人。\n发送“明天”或 /tomorrow 查看明日比赛目录。\n/today 查看当前胜负盘。\n行情只显示两队胜负价格，可点刷新按钮。")
+def terminal_panel_text():
+ tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz)
+ return ("🏀 <b>PM NBA TERMINAL</b>\n"
+         "<code>━━━━━━━━━━━━━━━━━━━━</code>\n"
+         "<b>NBA MARKET MONITOR</b>\n"
+         f"📅 {now.strftime('%Y-%m-%d  %A')}  ·  BEIJING TIME\n\n"
+         "🟢 <b>SYSTEM</b>  ONLINE\n"
+         "🔗 <b>DATA SOURCE</b>  POLYMARKET\n"
+         f"📊 <b>ACTIVE MARKETS</b>  {len(MARKETS)}\n"
+         "<code>━━━━━━━━━━━━━━━━━━━━</code>\n"
+         "<i>选择功能，或直接发送球队名称查询。</i>\n"
+         "<code>例：76人 / 7 / 人 / 森林 / 狼</code>")
+
+def terminal_panel_keyboard():
+ return InlineKeyboardMarkup([
+  [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
+  [InlineKeyboardButton("⌕ 球队查询",callback_data="p:search"),InlineKeyboardButton("⌘ 使用帮助",callback_data="p:help")]
+ ])
+
+async def start(u,c):
+ await u.effective_message.reply_text(terminal_panel_text(),parse_mode="HTML",reply_markup=terminal_panel_keyboard())
+
+async def panel_action(u,c):
+ q=u.callback_query
+ try:
+  if q.data=="p:today":
+   await q.answer()
+   await today(u,c)
+  elif q.data=="p:tomorrow":
+   await q.answer()
+   await show_day(u,1)
+  elif q.data=="p:search":
+   await q.answer()
+   await q.message.reply_text("🔎 <b>TEAM SEARCH</b>\n直接发送球队名称、简称或片段。\n例如：76人、7、人、森林、狼。",parse_mode="HTML")
+  elif q.data=="p:help":
+   await q.answer()
+   await q.message.reply_text("⌘ <b>COMMANDS</b>\n/today — 今日赛程\n/tomorrow — 明日赛程\n/help — 打开控制面板\n\n也可以直接发送球队名称查询赔率；比赛卡片中的按钮用于刷新该场赔率。",parse_mode="HTML")
+ except Exception:
+  log.exception("terminal panel action failed")
+  try: await q.answer("操作失败，请稍后重试。",show_alert=True)
+  except Exception: pass
+
 async def today(u,c):
+ target=u.effective_message
  try:
   await load()
   tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()
   games=await schedule_source(day)
   if not games:
-   await u.message.reply_text("Polymarket 暂时没有今日 NBA 胜负市场。")
+   await target.reply_text("Polymarket 暂时没有今日 NBA 胜负市场。")
    return
   market_by_pair={}
   for m in MARKETS:
@@ -295,10 +337,10 @@ async def today(u,c):
      label=f"🔄刷新{team_label}赔率"
      buttons.append([InlineKeyboardButton(label,callback_data="g:"+str(market_id))])
    markup=InlineKeyboardMarkup(buttons) if buttons else None
-   await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+   await target.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
  except Exception:
   log.exception("today schedule failed")
-  await u.message.reply_text("读取今日 NBA 赛程失败，请稍后再试。")
+  await target.reply_text("读取今日 NBA 赛程失败，请稍后再试。")
 
 async def refresh_live(u,c):
  q=u.callback_query
@@ -341,6 +383,7 @@ async def refresh_live(u,c):
   await q.answer("⚠️ 刷新失败，请稍后重试。")
 
 async def show_day(u,day_offset):
+ target=u.effective_message
  try:
   await load()
   tz=ZoneInfo("Asia/Shanghai")
@@ -359,7 +402,7 @@ async def show_day(u,day_offset):
    if pair not in official:
     official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
   if not official:
-   await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
+   await target.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
    return
   market_by_pair={}
   for m in MARKETS:
@@ -369,7 +412,7 @@ async def show_day(u,day_offset):
   games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
   games.sort(key=lambda x:x["event"]["dt"])
   if not games:
-   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
+   await target.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
   label="今日" if day_offset==0 else "明日"
   header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
@@ -400,10 +443,10 @@ async def show_day(u,day_offset):
    part=cards[off:off+6];body="\n\n".join(part)
    if off==0:body="\n".join(header)+body
    else:body=f"🏀 NBA {label}赛程（续 {off+1}-{off+len(part)}）\n\n"+body
-   await u.message.reply_text(body,disable_web_page_preview=True)
+   await target.reply_text(body,disable_web_page_preview=True)
  except Exception as e:
   log.warning("day schedule failed: %s",e)
-  await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
+  await target.reply_text("暂时无法读取赛程，请稍后再试。")
 async def tomorrow(u,c):
  await show_day(u,1)
 
@@ -476,6 +519,6 @@ async def shutdown(app):
 def main():
  if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
  app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
- app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
+ app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CallbackQueryHandler(panel_action,pattern=r"^p:"));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
  app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh_live,pattern=r"^g:"));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
 if __name__=="__main__":main()
