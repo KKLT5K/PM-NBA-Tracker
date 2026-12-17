@@ -412,30 +412,37 @@ async def today(u,c):
 
 async def refresh_live(u,c):
  q=u.callback_query
- await q.answer("正在刷新实时赔率…")
- await load()
- market_id=q.data[2:]
- m=next((x for x in MARKETS if x.get("id")==market_id),None)
- if not m:
-  await q.message.reply_text("市场已更新，请重新发送 /today 查询。")
-  return
- a,b=team_names(m)
- pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
- ka,kb=team_key(a),team_key(b)
- if pb is None and pa is not None:pb=1-pa
- line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
  old=q.message.text or ""
- lines=old.split("\n")
- replaced=False
- for idx,textline in enumerate(lines):
-  if cn(a) in textline and cn(b) in textline and ("¢" in textline or "赔率暂不可用" in textline):
-   lines[idx]=line
-   replaced=True
-   break
- if not replaced:
-  await q.message.reply_text("这场比赛的赛程行已变化，请重新发送 /today 查询。")
-  return
- await q.edit_message_text("\n".join(lines),reply_markup=q.message.reply_markup,disable_web_page_preview=True)
+ markup=q.message.reply_markup
+ await q.answer("🔄 正在刷新赔率…")
+ await q.edit_message_text("🔄 正在刷新赔率…\\n正在同步 Polymarket 最新报价，请稍候。")
+ try:
+  await load()
+  market_id=q.data[2:]
+  m=next((x for x in MARKETS if x.get("id")==market_id),None)
+  if not m:
+   await q.edit_message_text("⚠️ 刷新失败\\n市场已更新，请重新发送 /today 查询。")
+   return
+  a,b=team_names(m)
+  pa,pb=market_prices(m)
+  ka,kb=team_key(a),team_key(b)
+  line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
+  lines=old.split("\\n")
+  replaced=False
+  for idx,textline in enumerate(lines):
+   if cn(a) in textline and cn(b) in textline and ("¢" in textline or "赔率暂不可用" in textline):
+    lines[idx]=line
+    replaced=True
+    break
+  if not replaced:
+   await q.edit_message_text("⚠️ 刷新失败\\n这场比赛的赛程行已变化，请重新发送 /today 查询。")
+   return
+  stamp=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%H:%M:%S")
+  lines.extend(["",f"✅ 赔率更新成功　🕒 {stamp}","📊 已更新 1 场比赛"])
+  await q.edit_message_text("\\n".join(lines),reply_markup=markup,disable_web_page_preview=True)
+ except Exception:
+  log.exception("today odds refresh failed")
+  await q.edit_message_text("⚠️ 刷新失败\\n暂时无法取得最新赔率，请稍后重试。")
 
 async def show_day(u,day_offset):
  try:
@@ -561,10 +568,26 @@ async def search(u,c):
  verified.sort(key=lambda m:(market_distance(m),-float(m.get("liq") or 0),-float(m.get("vol") or 0)))
  msg,kb=await render(verified[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
 async def refresh(u,c):
- q=u.callback_query;await q.answer("正在刷新…");await load();key=q.data[2:]
- m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
- if not m:await q.edit_message_text("市场已更新，请重新发送球队名查询。");return
- msg,kb=await render(m);await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+ q=u.callback_query
+ await q.answer("🔄 正在刷新赔率…")
+ old=q.message.text or ""
+ markup=q.message.reply_markup
+ await q.edit_message_text("🔄 正在刷新赔率…\\n正在同步 Polymarket 最新报价，请稍候。")
+ try:
+  await load()
+  key=q.data[2:]
+  m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
+  if not m:
+   await q.edit_message_text("⚠️ 刷新失败\\n市场已更新，请重新发送球队名查询。")
+   return
+  msg,kb=await render(m)
+  stamp=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%H:%M:%S")
+  msg+=f"\\n\\n✅ 赔率更新成功\\n🕒 更新时间：{stamp}\\n📊 已更新 1 场比赛"
+  await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+ except Exception:
+  log.exception("market odds refresh failed")
+  await q.edit_message_text("⚠️ 刷新失败\\n暂时无法取得最新赔率，请稍后重试。")
+
 async def init(app):
  global HTTP
  HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
