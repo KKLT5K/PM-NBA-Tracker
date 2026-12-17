@@ -69,182 +69,28 @@ def market_is_ended(m):
    if datetime.now(timezone.utc)-dt.astimezone(timezone.utc)>timedelta(hours=5):return True
   except Exception:pass
  return False
-async def espn_schedule_source(day):
- # ESPN 公开比分接口作为 SofaScore 被云端拒绝访问时的备用数据源。
- events={}
- tz=ZoneInfo("Asia/Shanghai")
- for d in (day-timedelta(days=1),day,day+timedelta(days=1)):
-  try:
-   payload=await get("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",{"dates":d.strftime("%Y%m%d"),"limit":500})
-   for item in payload.get("events",[]):
-    raw=item.get("date")
-    if not raw:continue
-    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00")).astimezone(tz)
-    if dt.date()!=day:continue
-    comps=item.get("competitions") or []
-    if not comps:continue
-    comp=comps[0]
-    competitors=comp.get("competitors") or []
-    away=next((x for x in competitors if x.get("homeAway")=="away"),None)
-    home=next((x for x in competitors if x.get("homeAway")=="home"),None)
-    if not away or not home:continue
-    ka=team_key((away.get("team") or {}).get("displayName") or (away.get("team") or {}).get("name",""))
-    kh=team_key((home.get("team") or {}).get("displayName") or (home.get("team") or {}).get("name",""))
-    if ka not in ANIMALS or kh not in ANIMALS:continue
-    st=((comp.get("status") or item.get("status") or {}).get("type") or {})
-    state=str(st.get("state") or "").lower()
-    status="finished" if st.get("completed") or state=="post" else ("inprogress" if state=="in" else "")
-    def score_num(v):
-     try:return int(float(v))
-     except (TypeError,ValueError):return None
-    hs=score_num(home.get("score"));aws=score_num(away.get("score"))
-    events[frozenset((ka,kh))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":hs,"away_score":aws}
-  except Exception as e:
-   log.warning("ESPN scoreboard request failed for %s: %s",d,e)
- if events:log.info("ESPN loaded %d NBA games for Beijing date %s",len(events),day)
- return events
-
-async def nba_cdn_schedule_source(day):
- # NBA 官方 CDN 实时比分源；可返回赛程、比赛状态和最终比分。
- events={}
- try:
-  payload=await get("https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json")
-  board=payload.get("scoreboard") or {}
-  for item in board.get("games") or []:
-   home=item.get("homeTeam") or {};away=item.get("awayTeam") or {}
-   kh=team_key(" ".join(str(home.get(k,"")) for k in ("teamCity","teamName")))
-   ka=team_key(" ".join(str(away.get(k,"")) for k in ("teamCity","teamName")))
-   if kh not in ANIMALS or ka not in ANIMALS:continue
-   raw=item.get("gameTimeUTC")
-   if not raw:continue
-   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))
-   if dt.date()!=day:continue
-   state=int(item.get("gameStatus") or 1)
-   status="finished" if state==3 else ("inprogress" if state==2 else "")
-   def score_num(v):
-    try:return int(float(v))
-    except (TypeError,ValueError):return None
-   events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":score_num(home.get("score")),"away_score":score_num(away.get("score"))}
-  if events:log.info("NBA CDN loaded %d games for Beijing date %s",len(events),day)
- except Exception as e:
-  log.warning("NBA CDN scoreboard request failed for %s: %s",day,e)
- return events
-
-async def data_nba_schedule_source(day):
- # NBA mobile public feed: full season schedule/results, separate host from cdn.nba.com.
- events={}
- season=day.year if day.month>=10 else day.year-1
- url=f"https://data.nba.com/data/10s/v2015/json/mobile_teams/nba/{season}/league/00_full_schedule.json"
- try:
-  payload=await get(url)
-  games=[]
-  for block in payload.get("lscd",[]) or []:
-   games.extend(((block.get("mscd") or {}).get("g") or []))
-  tz=ZoneInfo("Asia/Shanghai")
-  for item in games:
-   raw=item.get("gdtutc") or item.get("gameTimeUTC") or item.get("gdt")
-   if raw:
-    try:
-     dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-     if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-     dt=dt.astimezone(tz)
-    except Exception:continue
-   else:
-    rawday=item.get("gdte")
-    if not rawday:continue
-    try:dt=datetime.fromisoformat(str(rawday)).replace(tzinfo=ZoneInfo("America/New_York")).astimezone(tz)
-    except Exception:continue
-   if dt.date()!=day:continue
-   home=item.get("hls") or {};away=item.get("vls") or {}
-   kh=team_key(" ".join(str(home.get(k,"")) for k in ("tc","tn")))
-   ka=team_key(" ".join(str(away.get(k,"")) for k in ("tc","tn")))
-   if kh not in ANIMALS or ka not in ANIMALS:continue
-   st=str(item.get("stt") or "").lower()
-   status="finished" if ("final" in st or "game over" in st) else ("inprogress" if ("progress" in st or "quarter" in st or "half" in st) else "")
-   def score_num(v):
-    try:return int(float(v))
-    except (TypeError,ValueError):return None
-   hs=score_num(home.get("s"));aws=score_num(away.get("s"))
-   events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":hs,"away_score":aws}
-  if events:log.info("data.nba.com loaded %d NBA games for Beijing date %s",len(events),day)
- except Exception as e:
-  log.warning("data.nba.com schedule request failed for %s: %s",day,e)
- return events
-
 async def schedule_source(day,allow_market_fallback=True):
- cached=SCHEDULE_CACHE.get(day.isoformat())
- if cached and (datetime.now(timezone.utc)-cached["at"]).total_seconds()<300:
-  if cached.get("trusted",False) or allow_market_fallback:return cached["events"]
- # SofaScore 的日期接口按其赛程日期返回；中国时区比赛可能来自前一日（美国当地日期），因此合并前一日和当日，再按北京时间筛选。
- dates=[(day-timedelta(days=1)).isoformat(),day.isoformat()]
- headers={
-  "User-Agent":"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
-  "Accept":"application/json, text/plain, */*",
-  "Referer":"https://www.sofascore.com/",
-  "Origin":"https://www.sofascore.com",
-  "Cache-Control":"no-cache"
- }
- events={};last=None
- for date in dates:
-  url=f"https://www.sofascore.com/api/v1/sport/basketball/scheduled-events/{date}"
+ # 赛程唯一数据源：Polymarket Gamma 市场；不请求任何第三方体育赛程或比分接口。
+ tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);events={}
+ for m in MARKETS:
+  raw=m.get("start_at") or ""
+  if not raw:continue
   try:
-   async with HTTP.get(url,headers=headers) as resp:
-    resp.raise_for_status();payload=await resp.json(content_type=None)
-   for item in payload.get("events",[]):
-    home=item.get("homeTeam") or {};away=item.get("awayTeam") or {}
-    kh=team_key(home.get("name",""));ka=team_key(away.get("name",""))
-    if not kh or not ka or kh==ka:continue
-    stamp=item.get("startTimestamp")
-    if not stamp:continue
-    dt=datetime.fromtimestamp(int(stamp),timezone.utc).astimezone(ZoneInfo("Asia/Shanghai"))
-    if dt.date()!=day:continue
-    status_obj=item.get("status") or {}
-    status=str(status_obj.get("type") or "").lower()
-    # 只保留 NBA 比赛；SofaScore 的 NBA 赛事通常带有 tournament/category 信息。
-    tournament=item.get("tournament") or {}
-    category=tournament.get("category") or {}
-    league_text=" ".join(str(x or "") for x in (tournament.get("name"),category.get("name"))).lower()
-    if "nba" not in league_text and "nba" not in str(item.get("uniqueTournament",{}).get("name","")).lower():
-     # SofaScore 个别响应缺少赛事元数据时，保留已知 NBA 球队之间的比赛。
-     if kh not in ANIMALS or ka not in ANIMALS:continue
-    hs=(item.get("homeScore") or {}).get("current")
-    aws=(item.get("awayScore") or {}).get("current")
-    events[frozenset((kh,ka))]={"home":kh,"away":ka,"dt":dt,"status":status,"home_score":hs,"away_score":aws}
-  except Exception as e:
-   last=e;log.warning("SofaScore schedule request failed for %s: %s",date,e)
- if not events:
-  log.warning("SofaScore returned no games for Beijing date %s; last error: %s; trying ESPN",day,last)
-  events=await espn_schedule_source(day)
- if not events:
-  log.warning("ESPN unavailable for Beijing date %s; trying NBA official CDN",day)
-  events=await nba_cdn_schedule_source(day)
- if not events:
-  log.warning("NBA CDN unavailable for Beijing date %s; trying data.nba.com season feed",day)
-  events=await data_nba_schedule_source(day)
- trusted=bool(events)
- if not events and MARKETS and allow_market_fallback:
-  # 仅供赛程展示的最后兜底；绝不能作为球队搜索的官方核验依据。
-  tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz)
-  for m in MARKETS:
-   raw=m.get("start_at")
-   if not raw:continue
-   try:
-    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-    dt=dt.astimezone(tz)
-   except Exception:continue
-   if dt.date()!=day:continue
-   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
-   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
-   status="finished" if m.get("closed") else ("inprogress" if now>=dt and now<=dt+timedelta(hours=4) else ("" if now<dt else ""))
-   events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None}
-  if events:log.warning("Using Polymarket schedule fallback for %s; scores may be unavailable",day)
- if events:
-  SCHEDULE_CACHE[day.isoformat()]={"at":datetime.now(timezone.utc),"events":events,"trusted":trusted}
-  log.info("Loaded %d NBA games for Beijing date %s",len(events),day)
-  return events
- log.warning("No schedule provider returned games for Beijing date %s",day)
- return {}
+   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+   dt=dt.astimezone(tz)
+  except Exception:continue
+  if dt.date()!=day:continue
+  a,b=team_names(m);ka,kb=team_key(a),team_key(b)
+  if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
+  if m.get("closed"):status="finished"
+  elif now<dt:status=""
+  elif now<=dt+timedelta(hours=4):status="inprogress"
+  else:status="finished"
+  events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None}
+ if events:log.info("Loaded %d Polymarket NBA markets for Beijing date %s",len(events),day)
+ else:log.info("No Polymarket NBA markets for Beijing date %s",day)
+ return events
 
 async def load():
  global MARKETS
@@ -277,7 +123,7 @@ async def load():
    market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcome_prices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":False}
    if market_is_ended(market):continue
    found[str(ids[0])]=market
- MARKETS=list(found.values())[:500];log.info("Loaded %d NBA winner markets (including closed)",len(MARKETS))
+ MARKETS=list(found.values())[:500];log.info("Loaded %d active Polymarket NBA winner markets",len(MARKETS))
 
 async def polymarket_display_price(token):
  """Match Polymarket UI: midpoint normally; last trade when spread exceeds 10c."""
@@ -354,11 +200,6 @@ def alias(s):
 async def render(m,prices=None):
  a,b=team_names(m)
  pa,pb=prices if prices is not None else await asyncio.gather(price(m["yes"]),price(m["no"]))
- # 主客场以官方赛程为准；如果市场标题顺序相反，连同赔率一起换位。
- official_home=m.get("_official_home")
- official_away=m.get("_official_away")
- if official_home and official_away and team_key(a)==official_home and team_key(b)==official_away:
-  a,b=b,a;pa,pb=pb,pa
  # 不用一方价格反推另一方；两边报价必须分别从 Polymarket 取得。
  raw=m.get("start_at","")
  try:
@@ -383,7 +224,7 @@ async def today(u,c):
   day=datetime.now(tz).date()
   games=await schedule_source(day)
   if not games:
-   await u.message.reply_text("暂时无法取得今日 NBA 赛程和比分，请稍后再试。")
+   await u.message.reply_text("Polymarket 暂时没有今日 NBA 胜负市场。")
    return
   market_by_pair={}
   for m in MARKETS:
@@ -501,7 +342,6 @@ async def show_day(u,day_offset):
   tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()+timedelta(days=day_offset)
   official=await schedule_source(day)
-  # SofaScore is the preferred source. If it blocks the cloud server, fall back to Polymarket's own matchup/time and the user's right-side-home convention.
   for m in MARKETS:
    raw=m.get("start_at")
    if not raw:continue
