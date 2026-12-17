@@ -449,11 +449,10 @@ async def refresh_live(u,c):
     replaced=True
     break
   if not replaced:
-   await q.edit_message_text("⚠️ 刷新失败\\n这场比赛的赛程行已变化，请重新发送 /today 查询。")
+   await q.answer("⚠️ 这场比赛的赛程行已变化，请重新发送 /today 查询。")
    return
-  stamp=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%H:%M:%S")
-  lines.extend(["",f"✅ 赔率更新成功　🕒 {stamp}","📊 已更新 1 场比赛"])
   await q.edit_message_text("\n".join(lines),reply_markup=markup,disable_web_page_preview=True)
+  await q.answer("✅ 赔率更新成功")
  except Exception:
   log.exception("today odds refresh failed")
   await q.answer("⚠️ 刷新失败，请稍后重试。")
@@ -568,7 +567,7 @@ async def refresh(u,c):
   key=q.data[2:]
   m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
   if not m:
-   await q.edit_message_text("⚠️ 刷新失败\\n市场已更新，请重新发送球队名查询。")
+   await q.answer("⚠️ 市场已更新，请重新发送球队名查询。")
    return
   msg,kb=await render(m)
   await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
