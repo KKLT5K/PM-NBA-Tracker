@@ -274,7 +274,7 @@ async def load():
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
    start_at=ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":False}
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcome_prices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":False}
    if market_is_ended(market):continue
    found[str(ids[0])]=market
  MARKETS=list(found.values())[:500];log.info("Loaded %d NBA winner markets (including closed)",len(MARKETS))
@@ -304,6 +304,18 @@ async def opening_price(token):
   log.debug("Opening price unavailable: %s",e)
   OPEN_PRICE_CACHE[token]=None
   return None
+
+def market_prices(m):
+ vals=arr(m.get("outcome_prices"))
+ parsed=[]
+ for value in vals[:2]:
+  try:
+   number=float(value)
+   parsed.append(number if 0<=number<=1 else None)
+  except (TypeError,ValueError):
+   parsed.append(None)
+ while len(parsed)<2:parsed.append(None)
+ return parsed[0],parsed[1]
 
 def fmt(p):return "—" if p is None else f"{p*100:.0f}¢"
 def alias(s):
@@ -378,19 +390,23 @@ async def today(u,c):
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+     a,b=team_names(m);pa,pb=market_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
-     if price_map.get(home) is None and price_map.get(away) is not None:
-      price_map[home]=1-price_map[away]
-     if price_map.get(away) is None and price_map.get(home) is not None:
-      price_map[away]=1-price_map[home]
      line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
      cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",m.get("id") or ""))
     else:
      line=f"{away_name} 赔率暂不可用　{home_name}"
      cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",None))
    else:
-    cards.append((f"{i:02d}　🕘未开始　🕘 {time}\n{away_name}　{home_name}",None))
+    m=market_by_pair.get(frozenset((away,home)))
+    if m:
+     a,b=team_names(m);pa,pb=market_prices(m)
+     price_map={team_key(a):pa,team_key(b):pb}
+     line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
+     cards.append((f"{i:02d}　🕘未开始　🕘 {time}\n{line}",m.get("id") or ""))
+    else:
+     line=f"{away_name} 赔率暂不可用　{home_name}"
+     cards.append((f"{i:02d}　🕘未开始　🕘 {time}\n{line}",None))
   for off in range(0,len(cards),6):
    part=cards[off:off+6]
    body="\n\n".join(x[0] for x in part)
@@ -427,7 +443,7 @@ async def refresh_live(u,c):
   pa,pb=market_prices(m)
   ka,kb=team_key(a),team_key(b)
   line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
-  lines=old.split("\\n")
+  lines=old.split("\n")
   replaced=False
   for idx,textline in enumerate(lines):
    if cn(a) in textline and cn(b) in textline and ("¢" in textline or "赔率暂不可用" in textline):
@@ -439,7 +455,7 @@ async def refresh_live(u,c):
    return
   stamp=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%H:%M:%S")
   lines.extend(["",f"✅ 赔率更新成功　🕒 {stamp}","📊 已更新 1 场比赛"])
-  await q.edit_message_text("\\n".join(lines),reply_markup=markup,disable_web_page_preview=True)
+  await q.edit_message_text("\n".join(lines),reply_markup=markup,disable_web_page_preview=True)
  except Exception:
   log.exception("today odds refresh failed")
   await q.edit_message_text("⚠️ 刷新失败\\n暂时无法取得最新赔率，请稍后重试。")
