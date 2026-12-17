@@ -236,6 +236,20 @@ async def start(u,c):
 async def panel_action(u,c):
  q=u.callback_query
  action=q.data[2:]
+ if action=="refresh":
+  try:
+   await load()
+   sem=asyncio.Semaphore(8)
+   async def check(token):
+    async with sem:return await polymarket_display_price(token)
+   tokens=[t for m in MARKETS for t in (m.get("yes"),m.get("no")) if t]
+   results=await asyncio.gather(*(check(t) for t in tokens))
+   ok=sum(x is not None for x in results)
+   await q.answer("✅ 刷新成功" if ok else "⚠️ 暂无有效盘口")
+  except Exception:
+   log.exception("panel refresh failed")
+   await q.answer("⚠️ 刷新失败，请稍后重试。")
+  return
  await q.answer()
  if action=="today":
   class PanelUpdate: pass
@@ -247,19 +261,7 @@ async def panel_action(u,c):
   await show_day(fake,1)
  elif action=="search":
   await q.message.reply_text("请直接发送球队名称，例如：76人、7、人、森林狼、狼。")
- elif action=="refresh":
-  try:
-   await load()
-   sem=asyncio.Semaphore(8)
-   async def check(token):
-    async with sem:return await polymarket_display_price(token)
-   tokens=[t for m in MARKETS for t in (m.get("yes"),m.get("no")) if t]
-   results=await asyncio.gather(*(check(t) for t in tokens))
-   ok=sum(x is not None for x in results)
-   await q.message.reply_text(f"✅ 赔率刷新完成\n有效盘口：{ok}/{len(tokens)}\n市场数据：{len(MARKETS)} 场")
-  except Exception:
-   log.exception("panel refresh failed")
-   await q.message.reply_text("⚠️ 刷新失败，请稍后重试。")
+
 async def today(u,c):
  try:
   await load()
