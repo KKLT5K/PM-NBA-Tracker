@@ -284,6 +284,15 @@ async def price(t):
  try:
   d=await get(C+"/price",{"token_id":t,"side":"BUY"});return float(d["price"]) if d.get("price") is not None else None
  except:return None
+
+async def require_live_price(t):
+ if not t:raise RuntimeError("missing Polymarket token id")
+ d=await get(C+"/price",{"token_id":t,"side":"BUY"})
+ value=d.get("price") if isinstance(d,dict) else None
+ if value is None:raise RuntimeError("Polymarket returned no live price")
+ value=float(value)
+ if not 0<=value<=1:raise RuntimeError("Polymarket returned invalid live price")
+ return value
 OPEN_PRICE_CACHE={}
 async def opening_price(token):
  if not token:return None
@@ -438,7 +447,7 @@ async def refresh_live(u,c):
    await q.answer("⚠️ 市场已更新，请重新发送 /today 查询。")
    return
   a,b=team_names(m)
-  pa,pb=market_prices(m)
+  pa,pb=await asyncio.gather(require_live_price(m["yes"]),require_live_price(m["no"]))
   ka,kb=team_key(a),team_key(b)
   line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
   lines=old.split("\n")
@@ -569,6 +578,8 @@ async def refresh(u,c):
   if not m:
    await q.answer("⚠️ 市场已更新，请重新发送球队名查询。")
    return
+  pa,pb=await asyncio.gather(require_live_price(m["yes"]),require_live_price(m["no"]))
+  a,b=team_names(m)
   msg,kb=await render(m)
   if msg!=old:
    await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
