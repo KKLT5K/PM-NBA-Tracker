@@ -558,10 +558,8 @@ async def search(u,c):
  msg,kb=await render(hits[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
 async def refresh(u,c):
  q=u.callback_query
- await q.answer("🔄 正在刷新赔率…")
  old=q.message.text or ""
  markup=q.message.reply_markup
- await q.edit_message_text("🔄 正在刷新赔率…\\n正在同步 Polymarket 最新报价，请稍候。")
  try:
   await load()
   key=q.data[2:]
@@ -574,7 +572,7 @@ async def refresh(u,c):
   await q.answer("✅ 赔率更新成功")
  except Exception:
   log.exception("market odds refresh failed")
-  await q.edit_message_text("⚠️ 刷新失败\\n暂时无法取得最新赔率，请稍后重试。")
+  await q.answer("⚠️ 刷新失败，请稍后重试。")
 
 async def init(app):
  global HTTP
