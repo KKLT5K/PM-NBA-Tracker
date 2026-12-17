@@ -395,10 +395,10 @@ async def today(u,c):
      a,b=team_names(m);pa,pb=market_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
-     cards.append((f"{i:02d}　{state_line}　🕘 {time}\\n{line}",m.get("id") or ""))
+     cards.append((f"{i:02d}　{state_line}　🕘 {time}\n{line}",m.get("id") or ""))
     else:
      line=f"{away_name} 赔率暂不可用　{home_name}"
-     cards.append((f"{i:02d}　{state_line}　🕘 {time}\\n{line}",None))
+     cards.append((f"{i:02d}　{state_line}　🕘 {time}\n{line}",None))
   for off in range(0,len(cards),6):
    part=cards[off:off+6]
    body="\n\n".join(x[0] for x in part)
