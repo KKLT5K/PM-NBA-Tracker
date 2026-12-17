@@ -279,19 +279,34 @@ async def load():
    found[str(ids[0])]=market
  MARKETS=list(found.values())[:500];log.info("Loaded %d NBA winner markets (including closed)",len(MARKETS))
 
-async def price(t):
- if not t:return None
+async def polymarket_display_price(token):
+ """Match Polymarket UI: midpoint normally; last trade when spread exceeds 10c."""
+ if not token:return None
  try:
-  d=await get(C+"/price",{"token_id":t,"side":"BUY"});return float(d["price"]) if d.get("price") is not None else None
- except:return None
+  book=await get(C+"/book",{"token_id":token})
+  bids=book.get("bids") or [];asks=book.get("asks") or []
+  bid=max((float(x["price"]) for x in bids if x.get("price") is not None),default=None)
+  ask=min((float(x["price"]) for x in asks if x.get("price") is not None),default=None)
+  last=book.get("last_trade_price")
+  last=float(last) if last is not None else None
+  if bid is not None and ask is not None:
+   spread=ask-bid
+   value=last if spread>0.10 and last is not None else (bid+ask)/2
+  else:
+   value=last
+  if value is not None and 0<=value<=1:return value
+  raise RuntimeError("Polymarket order book has no usable display price")
+ except Exception as e:
+  log.warning("Display quote failed token=%s: %s",str(token)[:12],e)
+  return None
+
+async def price(t):
+ return await polymarket_display_price(t)
 
 async def require_live_price(t):
  if not t:raise RuntimeError("missing Polymarket token id")
- d=await get(C+"/price",{"token_id":t,"side":"BUY"})
- value=d.get("price") if isinstance(d,dict) else None
- if value is None:raise RuntimeError("Polymarket returned no live price")
- value=float(value)
- if not 0<=value<=1:raise RuntimeError("Polymarket returned invalid live price")
+ value=await polymarket_display_price(t)
+ if value is None:raise RuntimeError("Polymarket returned no valid UI display price")
  return value
 OPEN_PRICE_CACHE={}
 async def opening_price(token):
@@ -326,7 +341,11 @@ def market_prices(m):
  while len(parsed)<2:parsed.append(None)
  return parsed[0],parsed[1]
 
-def fmt(p):return "—" if p is None else f"{p*100:.0f}¢"
+def fmt(p):
+ if p is None:return "—"
+ from decimal import Decimal,ROUND_HALF_UP
+ cents=(Decimal(str(p))*100).quantize(Decimal("1"),rounding=ROUND_HALF_UP)
+ return f"{cents}¢"
 def alias(s):
  t=s.strip().lower()
  for a in sorted(ALIASES,key=len,reverse=True):
@@ -400,7 +419,7 @@ async def today(u,c):
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=market_prices(m)
+     a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
      cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",m.get("id") or ""))
@@ -410,7 +429,7 @@ async def today(u,c):
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=market_prices(m)
+     a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
      cards.append((f"{i:02d}　🕘未开始　🕘 {time}\n{line}",m.get("id") or ""))
