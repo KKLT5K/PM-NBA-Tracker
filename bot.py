@@ -332,8 +332,9 @@ def alias(s):
  for a in sorted(ALIASES,key=len,reverse=True):
   if a in t:return ALIASES[a]
  return t
-async def render(m):
- a,b=team_names(m);pa,pb=await asyncio.gather(price(m["yes"]),price(m["no"]))
+async def render(m,prices=None):
+ a,b=team_names(m)
+ pa,pb=prices if prices is not None else await asyncio.gather(price(m["yes"]),price(m["no"]))
  # 主客场以官方赛程为准；如果市场标题顺序相反，连同赔率一起换位。
  official_home=m.get("_official_home")
  official_away=m.get("_official_away")
@@ -444,7 +445,7 @@ async def refresh_live(u,c):
   market_id=q.data[2:]
   m=next((x for x in MARKETS if x.get("id")==market_id),None)
   if not m:
-   await q.answer("⚠️ 市场已更新，请重新发送 /today 查询。")
+   await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。" if not MARKETS else "⚠️ 市场已更新，请重新发送 /today 查询。")
    return
   a,b=team_names(m)
   pa,pb=await asyncio.gather(require_live_price(m["yes"]),require_live_price(m["no"]))
@@ -576,11 +577,11 @@ async def refresh(u,c):
   key=q.data[2:]
   m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
   if not m:
-   await q.answer("⚠️ 市场已更新，请重新发送球队名查询。")
+   await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。" if not MARKETS else "⚠️ 市场已更新，请重新发送球队名查询。")
    return
   pa,pb=await asyncio.gather(require_live_price(m["yes"]),require_live_price(m["no"]))
   a,b=team_names(m)
-  msg,kb=await render(m)
+  msg,kb=await render(m,(pa,pb))
   if msg!=old:
    await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
   await q.answer("✅ 赔率更新成功")
