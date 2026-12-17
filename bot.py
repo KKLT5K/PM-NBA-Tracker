@@ -387,18 +387,18 @@ async def today(u,c):
     else:
      line=f"{away_name} 比分暂缺　{home_name}"
     cards.append((f"{i:02d}　🏁已结束　🕘 {time}\n{line}",None))
-   elif live:
+   else:
+    # 未开始和进行中的比赛都展示 Polymarket 两边独立报价；已结束比赛仍只显示比分。
     m=market_by_pair.get(frozenset((away,home)))
+    state_line="🔴进行中" if live else "🕘未开始"
     if m:
      a,b=team_names(m);pa,pb=market_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
-     cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",m.get("id") or ""))
+     cards.append((f"{i:02d}　{state_line}　🕘 {time}\\n{line}",m.get("id") or ""))
     else:
      line=f"{away_name} 赔率暂不可用　{home_name}"
-     cards.append((f"{i:02d}　🔴进行中　🕘 {time}\n{line}",None))
-   else:
-    cards.append((f"{i:02d}　🕘未开始　🕘 {time}\n{away_name}　{home_name}",None))
+     cards.append((f"{i:02d}　{state_line}　🕘 {time}\\n{line}",None))
   for off in range(0,len(cards),6):
    part=cards[off:off+6]
    body="\n\n".join(x[0] for x in part)
