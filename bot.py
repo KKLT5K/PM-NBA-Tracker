@@ -290,43 +290,36 @@ async def today(u,c):
     if hs is not None and aws is not None:
      away_mark="✅" if aws>hs else ("❌" if aws<hs else "➖")
      home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
-     line=f"{away_name} {aws} {away_mark}　{home_name} {hs} {home_mark}"
+     line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
     else:
-     line=f"{away_name} 比分暂缺　{home_name}"
-    cards.append((f"{i:02d}  🏁 已结束 · {time}\n{line}",None))
+     line=f"{away_name}  比分暂缺\n{home_name}"
+    cards.append((f"{i:02d}  ·  {time}  ·  🏁 已结束\n{line}",None))
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
-     line=f"{away_name} {fmt(price_map.get(away))}\n{home_name} {fmt(price_map.get(home))}"
-     cards.append((f"{i:02d}  🔴 进行中 · {time}\n{line}",m.get("id") or ""))
+     line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
+     cards.append((f"{i:02d}  ·  {time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
     else:
-     line=f"{away_name} 赔率暂不可用　{home_name}"
-     cards.append((f"{i:02d}  🔴 进行中 · {time}\n{line}",None))
+     line=f"{away_name}  赔率暂不可用\n{home_name}"
+     cards.append((f"{i:02d}  ·  {time}  ·  🔴 进行中\n{line}",None))
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
-     line=f"{away_name} {fmt(price_map.get(away))}\n{home_name} {fmt(price_map.get(home))}"
-     cards.append((f"{i:02d}  🕒 未开始 · {time}\n{line}",m.get("id") or ""))
+     line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
+     cards.append((f"{i:02d}  ·  {time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
     else:
-     line=f"{away_name} 赔率暂不可用　{home_name}"
-     cards.append((f"{i:02d}  🕒 未开始 · {time}\n{line}",None))
+     line=f"{away_name}  赔率暂不可用\n{home_name}"
+     cards.append((f"{i:02d}  ·  {time}  ·  🕒 未开始\n{line}",None))
   for off in range(0,len(cards),6):
    part=cards[off:off+6]
    body="\n──────────────\n".join(x[0] for x in part)
-   if off==0:body=f"🏀 NBA 今日赛程  日期📅{day.isoformat()}\n\n"+body
-   else:body=f"🏀 NBA 今日赛程（续 {off+1}-{off+len(part)}）  日期📅{day.isoformat()}\n\n"+body
-   button_items=[]
-   for block,market_id in part:
-    if market_id:
-     teamline=block.split("\n",1)[1]
-     team_label=teamline.split()[1] if len(teamline.split())>1 else "比赛"
-     button_items.append(InlineKeyboardButton(f"🔄 {team_label}",callback_data="g:"+str(market_id)))
-   buttons=[button_items[i:i+2] for i in range(0,len(button_items),2)]
-   markup=InlineKeyboardMarkup(buttons) if buttons else None
+   if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
+   else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
+   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
    await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
  except Exception:
   log.exception("today schedule failed")
@@ -433,12 +426,13 @@ async def show_day(u,day_offset):
    if status=="finished" or status in ("inprogress","live"):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
-   cards.append(f"{i:02d}　{state}{score}　🕘 {e['dt'].strftime('%H:%M')}\n{away_txt} {fmt(a_now)}　{home_txt} {fmt(h_now)}")
+   cards.append(f"{i:02d}  ·  {e['dt'].strftime('%H:%M')}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
   for off in range(0,len(cards),6):
-   part=cards[off:off+6];body="\n\n".join(part)
-   if off==0:body="\n".join(header)+body
-   else:body=f"🏀 NBA {label}赛程（续 {off+1}-{off+len(part)}）\n\n"+body
-   await u.message.reply_text(body,disable_web_page_preview=True)
+   part=cards[off:off+6];body="\n──────────────\n".join(part)
+   if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
+   else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
+   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
+   await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
  except Exception as e:
   log.warning("day schedule failed: %s",e)
   await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
