@@ -299,7 +299,7 @@ async def today(u,c):
     if m:
      a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
-     line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
+     line=f"{away_name} {fmt(price_map.get(away))}\n{home_name} {fmt(price_map.get(home))}"
      cards.append((f"{i:02d}  🔴 进行中 · {time}\n{line}",m.get("id") or ""))
     else:
      line=f"{away_name} 赔率暂不可用　{home_name}"
@@ -309,7 +309,7 @@ async def today(u,c):
     if m:
      a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
      price_map={team_key(a):pa,team_key(b):pb}
-     line=f"{away_name} {fmt(price_map.get(away))}　{home_name} {fmt(price_map.get(home))}"
+     line=f"{away_name} {fmt(price_map.get(away))}\n{home_name} {fmt(price_map.get(home))}"
      cards.append((f"{i:02d}  🕒 未开始 · {time}\n{line}",m.get("id") or ""))
     else:
      line=f"{away_name} 赔率暂不可用　{home_name}"
