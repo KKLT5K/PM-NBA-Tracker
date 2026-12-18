@@ -141,6 +141,31 @@ async def polymarket_display_price(token):
 async def price(t):
  return await polymarket_display_price(t)
 
+async def polymarket_display_prices(m):
+ """Read both binary outcomes and reject impossible paired probabilities."""
+ pa,pb=await asyncio.gather(
+  polymarket_display_price(m.get("yes")),
+  polymarket_display_price(m.get("no"))
+ )
+ if pa is not None and pb is not None and 0.85 <= pa+pb <= 1.15:
+  return pa,pb
+ # A binary market's two outcomes cannot both be 100c (or sum far from 100c).
+ # If the two live CLOB books disagree, use Gamma's paired outcome snapshot only
+ # when it is internally complementary; otherwise show unavailable, never false 100/100.
+ ga,gb=market_prices(m)
+ if ga is not None and gb is not None and 0.85 <= ga+gb <= 1.15:
+  log.warning("CLOB outcome prices inconsistent; using validated Gamma pair market=%s clob=(%s,%s) gamma=(%s,%s)",m.get("id"),pa,pb,ga,gb)
+  return ga,gb
+ log.error("No consistent binary price pair market=%s clob=(%s,%s) gamma=(%s,%s)",m.get("id"),pa,pb,ga,gb)
+ return None,None
+
+async def require_live_prices(m):
+ pa,pb=await polymarket_display_prices(m)
+ if pa is None or pb is None:
+  raise RuntimeError("Polymarket returned an inconsistent or unavailable binary price pair")
+ return pa,pb
+
+
 async def require_live_price(t):
  if not t:raise RuntimeError("missing Polymarket token id")
  value=await polymarket_display_price(t)
@@ -201,7 +226,7 @@ def alias(s):
  return t
 async def render(m,prices=None):
  a,b=team_names(m)
- pa,pb=prices if prices is not None else await asyncio.gather(price(m["yes"]),price(m["no"]))
+ pa,pb=prices if prices is not None else await polymarket_display_prices(m)
  # 不用一方价格反推另一方；两边报价必须分别从 Polymarket 取得。
  raw=m.get("start_at","")
  try:
@@ -301,7 +326,7 @@ async def today(u,c,edit=False):
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
+     a,b=team_names(m);pa,pb=await polymarket_display_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
      line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
      cards.append((f"{i:02d}  ·  {time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
@@ -347,7 +372,7 @@ async def refresh_live(u,c):
    await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。")
    return
   a,b=team_names(m)
-  pa,pb=await asyncio.gather(require_live_price(m["yes"]),require_live_price(m["no"]))
+  pa,pb=await require_live_prices(m)
   ka,kb=team_key(a),team_key(b)
   line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
   lines=old.split("\n")
@@ -417,7 +442,7 @@ async def show_day(u,day_offset,edit=False):
   async def get_prices(m):
    if not m:return (None,None,None,None)
    async with sem:
-    return await asyncio.gather(price(m["yes"]),price(m["no"]))
+    return await polymarket_display_prices(m)
   vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
   cards=[]
   for i,(g,pv) in enumerate(zip(games,vals),1):
@@ -500,7 +525,7 @@ async def refresh(u,c):
   if not m:
    await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。")
    return
-  pa,pb=await asyncio.gather(require_live_price(m["yes"]),require_live_price(m["no"]))
+  pa,pb=await require_live_prices(m)
   a,b=team_names(m)
   msg,kb=await render(m,(pa,pb))
   # Telegram 的旧消息文本是解析后的纯文本，而 msg 含 Markdown 标记；先规范化后比较，避免无变化时触发 BadRequest。
