@@ -6,7 +6,7 @@ from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQuery
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
 for n in ("httpx","httpcore","telegram","telegram.ext"): logging.getLogger(n).setLevel(logging.WARNING)
-log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]
+log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]; LIVE_PRICE_META={}
 
 ALIASES={"掘金":"nuggets","金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","开拓":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","湖":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","76":"76ers","7":"76ers","人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors","奇":"wizards","凯":"celtics","勇":"warriors","船":"clippers","牛":"bulls","网":"nets","鹿":"bucks","雷":"thunder","狼":"timberwolves","侠":"mavericks","火":"rockets","刺":"spurs","鹰":"hawks","热":"heat","魔":"magic","蜂":"hornets","龙":"raptors","王":"kings","爵":"jazz","步":"pacers","活":"pistons","骑":"cavaliers","尼":"knicks","鹈":"pelicans"}
 CN={"nuggets":"掘金","trail blazers":"开拓者","blazers":"开拓者","lakers":"湖人","clippers":"快船","warriors":"勇士","suns":"太阳","mavericks":"独行侠","rockets":"火箭","spurs":"马刺","thunder":"雷霆","timberwolves":"森林狼","grizzlies":"灰熊","pelicans":"鹈鹕","kings":"国王","jazz":"爵士","bucks":"雄鹿","celtics":"凯尔特人","knicks":"尼克斯","nets":"篮网","76ers":"76人","cavaliers":"骑士","pacers":"步行者","pistons":"活塞","bulls":"公牛","hawks":"老鹰","heat":"热火","magic":"魔术","hornets":"黄蜂","wizards":"奇才","raptors":"猛龙"}
@@ -121,9 +121,10 @@ async def load():
 async def polymarket_display_price(token):
  """Fetch a fresh CLOB order book; never substitute Gamma snapshots."""
  if not token:return None
- fetched_at=datetime.now(timezone.utc).isoformat(timespec="seconds")
+ request_started=datetime.now(timezone.utc)
  try:
   book=await get(C+"/book",{"token_id":token})
+  fetched_at=datetime.now(timezone.utc)
   bids=book.get("bids") or [];asks=book.get("asks") or []
   if not bids or not asks:
    raise RuntimeError("CLOB order book is missing bids or asks")
@@ -142,10 +143,16 @@ async def polymarket_display_price(token):
    value=last
   else:
    value=(bid+ask)/2
-  log.info("CLOB quote fetched_at=%s token=%s bid=%.4f ask=%.4f last=%s display=%.4f",fetched_at,str(token)[:12],bid,ask,last,value)
+  meta={"source":"Polymarket CLOB /book","fetched_at":fetched_at.isoformat(timespec="seconds"),"bid":bid,"ask":ask,"last_trade":last,"display_price":value}
+  LIVE_PRICE_META[token]=meta
+  log.info("CLOB quote source=%s fetched_at=%s token=%s bid=%.4f ask=%.4f last=%s display=%.4f",
+   meta["source"],meta["fetched_at"],str(token)[:12],bid,ask,last,value)
   return value
  except Exception as e:
-  log.warning("CLOB quote failed fetched_at=%s token=%s: %s",fetched_at,str(token)[:12],e)
+  LIVE_PRICE_META.pop(token,None)
+  failed_at=datetime.now(timezone.utc).isoformat(timespec="seconds")
+  log.warning("CLOB quote failed request_started=%s failed_at=%s token=%s: %s",
+   request_started.isoformat(timespec="seconds"),failed_at,str(token)[:12],e)
   return None
 
 async def price(t):
