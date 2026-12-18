@@ -185,6 +185,154 @@ async def require_live_price(t):
  if value is None:raise RuntimeError("Polymarket returned no valid UI display price")
  return value
 OPEN_PRICE_CACHE={}
+
+def make_candles(history, period):
+ # 使用 Polymarket 历史价格采样点聚合 OHLC，不伪造或插值价格。
+ bucket_seconds = {"1h":60,"6h":300,"1d":900,"1w":3600,"all":86400}[period]
+ buckets = {}
+ for point in history:
+  try:
+   ts=int(point["t"]); price_value=float(point["p"])
+   if not (0 <= price_value <= 1): continue
+   bucket=(ts//bucket_seconds)*bucket_seconds
+   buckets.setdefault(bucket,[]).append((ts,price_value))
+  except (KeyError,TypeError,ValueError):
+   continue
+ candles=[]
+ for bucket, points in sorted(buckets.items()):
+  points.sort(key=lambda x:x[0])
+  values=[x[1] for x in points]
+  candles.append((bucket,values[0],max(values),min(values),values[-1]))
+ return candles
+
+def png_chunk(kind, data):
+ import struct,zlib
+ payload=kind+data
+ return struct.pack(">I",len(data))+payload+struct.pack(">I",zlib.crc32(payload)&0xffffffff)
+
+def draw_kline_png(candles):
+ # 纯标准库绘制 PNG，避免增加 Pillow/Matplotlib 依赖或影响现有 Bot 启动。
+ import struct,zlib
+ width,height=720,420
+ bg=(16,22,34); grid=(43,54,70); green=(42,205,151); red=(255,103,119)
+ pixels=bytearray(bg*(width*height))
+ def pixel(x,y,color):
+  if 0<=x<width and 0<=y<height:
+   p=(y*width+x)*3;pixels[p:p+3]=bytes(color)
+ def line(x0,y0,x1,y1,color):
+  dx=abs(x1-x0);sx=1 if x0<x1 else -1
+  dy=-abs(y1-y0);sy=1 if y0<y1 else -1
+  err=dx+dy
+  while True:
+   pixel(x0,y0,color)
+   if x0==x1 and y0==y1:break
+   e2=2*err
+   if e2>=dy:err+=dy;x0+=sx
+   if e2<=dx:err+=dx;y0+=sy
+ def rect(x0,y0,x1,y1,color):
+  for yy in range(max(0,y0),min(height,y1+1)):
+   for xx in range(max(0,x0),min(width,x1+1)):
+    pixel(xx,yy,color)
+ left,right,top,bottom=48,704,24,382
+ for i in range(6):
+  y=top+(bottom-top)*i//5
+  line(left,y,right,y,grid)
+ for i in range(9):
+  x=left+(right-left)*i//8
+  line(x,top,x,bottom,grid)
+ lo=min(c[3] for c in candles);hi=max(c[2] for c in candles)
+ pad=max((hi-lo)*0.08,0.008);lo=max(0,lo-pad);hi=min(1,hi+pad)
+ if hi<=lo:hi=min(1,lo+0.02)
+ def yy(v):
+  return int(bottom-(v-lo)/(hi-lo)*(bottom-top))
+ count=len(candles);step=(right-left)/max(1,count)
+ body=max(2,min(12,int(step*0.58)))
+ for i,c in enumerate(candles):
+  _,op,high,low,close=c
+  x=int(left+(i+0.5)*step)
+  color=green if close>=op else red
+  line(x,yy(high),x,yy(low),color)
+  y1=yy(op);y2=yy(close)
+  if abs(y2-y1)<2:y2=y1+2
+  rect(x-body//2,min(y1,y2),x+body//2,max(y1,y2),color)
+ raw=b"".join(b"\x00"+bytes(pixels[y*width*3:(y+1)*width*3]) for y in range(height))
+ return (b"\x89PNG\r\n\x1a\n"+
+  png_chunk(b"IHDR",struct.pack(">2I5B",width,height,8,2,0,0,0))+
+  png_chunk(b"IDAT",zlib.compress(raw,6))+png_chunk(b"IEND",b""))
+
+async def get_kline_history(token, period):
+ now=int(datetime.now(timezone.utc).timestamp())
+ settings={
+  "1h":(3600,1),"6h":(21600,5),"1d":(86400,15),
+  "1w":(604800,60),"all":(None,1440)
+ }
+ span,fidelity=settings[period]
+ params={"market":token,"fidelity":fidelity}
+ if span is None:
+  params["interval"]="max"
+ else:
+  params["startTs"]=now-span
+  params["endTs"]=now
+ data=await get(C+"/prices-history",params)
+ history=data.get("history",[]) if isinstance(data,dict) else []
+ history=[p for p in history if isinstance(p,dict) and p.get("t") is not None and p.get("p") is not None]
+ history.sort(key=lambda p:int(p["t"]))
+ if not history:raise RuntimeError("Polymarket 暂无该周期历史价格")
+ candles=make_candles(history,period)
+ if not candles:raise RuntimeError("历史价格点不足，暂时无法生成 K 线")
+ return candles
+
+async def show_kline(q, market, side, period):
+ token=market.get("yes") if side=="y" else market.get("no")
+ if not token:raise RuntimeError("该市场缺少对应结果的 token_id")
+ candles=await get_kline_history(token,period)
+ a,b=team_names(market)
+ label=cn(a) if side=="y" else cn(b)
+ current=await polymarket_display_price(token)
+ current_text=(fmt(current) if current is not None else "暂无实时盘口")
+ low=min(c[3] for c in candles);high=max(c[2] for c in candles)
+ caption=(f"📈 Polymarket 历史价格 · {label}\\n"
+  f"周期：{period.upper()}  |  当前盘口：{current_text}\\n"
+  f"区间：{fmt(low)}–{fmt(high)}  |  K线：{len(candles)} 根\\n"
+  f"数据：Polymarket /prices-history（真实采样点聚合 OHLC）")
+ key=market.get("id") or market.get("yes","")
+ if len(key)>55:key=market.get("yes","")[:45]
+ buttons=[
+  [InlineKeyboardButton("YES · "+cn(a),callback_data=f"k:{key}:y:{period}"),
+   InlineKeyboardButton("NO · "+cn(b),callback_data=f"k:{key}:n:{period}")],
+  [InlineKeyboardButton(p.upper(),callback_data=f"k:{key}:{side}:{p}") for p in ("1h","6h","1d","1w","all")],
+  [InlineKeyboardButton("✖ 关闭 K 线",callback_data="k:close")]
+ ]
+ from io import BytesIO
+ photo=BytesIO(draw_kline_png(candles));photo.name="polymarket-kline.png"
+ if getattr(q.message,"photo",None):
+  await q.message.delete()
+ await q.message.reply_photo(photo=photo,caption=caption,reply_markup=InlineKeyboardMarkup(buttons))
+
+async def kline_callback(u,c):
+ q=u.callback_query
+ try:
+  parts=q.data.split(":")
+  if len(parts)==2 and parts[1]=="close":
+   await q.message.delete()
+   await q.answer("已关闭 K 线")
+   return
+  if len(parts)!=4:raise RuntimeError("K线参数无效")
+  _,key,side,period=parts
+  if side not in ("y","n") or period not in ("1h","6h","1d","1w","all"):
+   raise RuntimeError("K线周期或结果无效")
+  market=next((m for m in MARKETS if m.get("id")==key or m.get("yes","").startswith(key)),None)
+  if not market:
+   await load()
+   market=next((m for m in MARKETS if m.get("id")==key or m.get("yes","").startswith(key)),None)
+  if not market:raise RuntimeError("找不到这场 Polymarket 市场，请重新搜索球队")
+  await q.answer("正在读取 PM 历史价格…")
+  await show_kline(q,market,side,period)
+ except Exception as e:
+  log.exception("Polymarket K-line render failed")
+  try:await q.answer("⚠️ K线暂时无法生成："+str(e)[:150],show_alert=True)
+  except Exception:pass
+
 async def opening_price(token):
  if not token:return None
  if token in OPEN_PRICE_CACHE:return OPEN_PRICE_CACHE[token]
@@ -254,7 +402,7 @@ async def render(m,prices=None):
  msg=f"🏀 **{animal_a} {cn(a)} vs @{animal_b} {cn(b)}**\n{state_line}\n\n{date_line}\n\n🔵 {animal_a} {cn(a)}：**{fmt(pa)}**\n🔴 @{animal_b} {cn(b)}：**{fmt(pb)}**\n\n24小时成交量：$"+f"{m['vol']:,.0f}"+f"\n流动性：$"+f"{m['liq']:,.0f}"+f"\n[打开 Polymarket 大盘](https://polymarket.com/event/{m['slug']})"
  key=m["id"] or m["yes"]
  if len(key)>55:key=m["yes"][:45]
- return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
+ return msg,InlineKeyboardMarkup([[InlineKeyboardButton("📈 查看 K 线",callback_data="k:"+key+":y:1d"),InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
 async def start(u,c):
  text="🏀 PM NBA 赔率终端\n\n📅 北京时间\n🟢 机器人运行正常\n🔗 数据来源：Polymarket\n\n选择功能，或直接发送球队名称查询。"
  keyboard=InlineKeyboardMarkup([
@@ -618,5 +766,5 @@ def main():
  if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
  app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
  app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CallbackQueryHandler(panel_action,pattern=r"^p:"));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
- app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh_live,pattern=r"^g:"));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
+ app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh_live,pattern=r"^g:"));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.add_handler(CallbackQueryHandler(kline_callback,pattern=r"^k:"));app.run_polling(drop_pending_updates=True)
 if __name__=="__main__":main()
