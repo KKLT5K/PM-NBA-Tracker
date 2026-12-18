@@ -267,39 +267,45 @@ async def panel_action(u,c):
  action=q.data[2:]
  if action.startswith("refresh"):
   try:
+   match=re.fullmatch(r"refresh(?::(\\d+))?",action)
+   page_offset=int(match.group(1)) if match and match.group(1) else 0
    class PanelUpdate: pass
    fake=PanelUpdate();fake.message=q.message
-   is_tomorrow="明日赛程" in (q.message.text or "") or "续" in (q.message.text or "")
-   page_offset=0
+   is_tomorrow="明日赛程" in (q.message.text or "")
    if is_tomorrow:
-    match=re.search(r"续\\s*(\\d+)-(\\d+)",q.message.text or "")
-    if match:page_offset=int(match.group(1))-1
     result=await show_day(fake,1,edit=True,page_offset=page_offset)
    else:
-    result=await today(fake,c,edit=True)
+    result=await today(fake,c,edit=True,page_offset=page_offset)
    if result is False:
     await q.answer("⚠️ 刷新失败：未能完整获取最新 CLOB 盘口")
    elif result == "unchanged":
     await q.answer("🎉 已获取最新 PM 盘口，赔率无变化")
    else:
-    await q.answer("🎉 已获取最新 PM 盘口，赔率已更新")
+    await q.answer("🎉 已获取最新 PM 盘口")
   except Exception:
    log.exception("panel refresh failed")
    await q.answer("⚠️ 刷新失败：获取最新 PM 盘口失败")
   return
  await q.answer()
- if action=="today":
+ if action=="home":
+  text="🏀 PM NBA 赔率终端\\n\\n📅 北京时间\\n🟢 机器人运行正常\\n🔗 数据来源：Polymarket\\n\\n选择功能，或直接发送球队名称查询。"
+  keyboard=InlineKeyboardMarkup([
+   [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
+   [InlineKeyboardButton("🔎 球队查询",callback_data="p:search"),InlineKeyboardButton("🔄 刷新赔率",callback_data="p:refresh")],
+  ])
+  await q.message.edit_text(text,reply_markup=keyboard)
+ elif action=="today":
   class PanelUpdate: pass
   fake=PanelUpdate();fake.message=q.message
-  await today(fake,c)
+  await today(fake,c,edit=True)
  elif action=="tomorrow":
   class PanelUpdate: pass
   fake=PanelUpdate();fake.message=q.message
-  await show_day(fake,1)
+  await show_day(fake,1,edit=True,page_offset=0)
  elif action=="search":
-  await q.message.reply_text("请直接发送球队名称，例如：76人、7、人、森林狼、狼。")
+  await q.message.edit_text("🔎 球队查询\\n\\n请直接发送球队名称，例如：76人、森林狼、湖人。",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]]))
 
-async def today(u,c,edit=False):
+async def today(u,c,edit=False,page_offset=0):
  try:
   await load()
   tz=ZoneInfo("Asia/Shanghai")
@@ -360,12 +366,14 @@ async def today(u,c,edit=False):
     else:
      line=f"{away_name}  赔率暂不可用\n{home_name}"
      cards.append((f"{i:02d}  ·  {time}  ·  🕒 未开始\n{line}",None))
-  for off in range(0,len(cards),6):
+  page_offsets=[page_offset] if edit else range(0,len(cards),6)
+  for off in page_offsets:
+   if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新打开今日赛程")
    part=cards[off:off+6]
    body="\n──────────────\n".join(x[0] for x in part)
    if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
-   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")]])
+   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
    if edit:
     old_body=u.message.text or ""
     if body!=old_body:
@@ -491,7 +499,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    part=cards[off:off+6];body="\n──────────────\n".join(part)
    if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
-   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新本页赔率",callback_data="p:refresh")]])
+   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
    if edit:
     old_body=u.message.text or ""
     if body!=old_body:
