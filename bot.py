@@ -239,8 +239,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   price=tokens[-1]
   team=" ".join(tokens[1:-1]).strip()
   if not team:
-   return f"{tokens[0]}\\n{price}"
-  return f"{tokens[0]} {team}\\n{price}"
+   return f"{tokens[0]}\n{price}"
+  return f"{tokens[0]} {team}\n{price}"
 
  rows=[[
   {"text":"时间","is_header":True,"align":"center"},
@@ -255,8 +255,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   game_no=pieces[0] if pieces else ""
   game_time=pieces[1] if len(pieces)>1 else ""
   state=pieces[2] if len(pieces)>2 else ""
-  state=re.sub(r"^[^\\u4e00-\\u9fffA-Za-z]+","",state).strip() or "—"
-  time_cell=f"{game_no}\\n{game_time}\\n{state}"
+  state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip() or "—"
+  time_cell=f"{game_no}\n{game_time}\n{state}"
   away=team_cell(lines[1]) if len(lines)>1 else "—"
   home=team_cell(lines[2]) if len(lines)>2 else "—"
   rows.append([
