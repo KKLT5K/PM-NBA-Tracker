@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0b1220"><title>PM NBA Terminal</title>
+<style>
+:root{color-scheme:dark;--bg:#08111f;--panel:#111d2d;--panel2:#162438;--line:#26374c;--muted:#8fa2b8;--text:#eef5ff;--green:#32d296;--red:#ff6878;--blue:#6ea8ff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(100% 50% at 50% 0%,#18314b 0%,var(--bg) 68%);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:18px 15px 90px}
+header{display:flex;align-items:center;justify-content:space-between;margin:8px 0 22px}.brand{font-size:18px;font-weight:800;letter-spacing:.4px}.live{font-size:11px;color:var(--green);border:1px solid #225c4a;border-radius:20px;padding:6px 9px}
+.search{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px 14px;color:var(--muted);margin-bottom:17px;font-size:14px}
+.eyebrow{font-size:11px;color:var(--muted);letter-spacing:1.2px;font-weight:700}.match{background:linear-gradient(135deg,#17283d,#101c2b);border:1px solid #2a3d54;border-radius:18px;padding:17px;margin-bottom:14px}
+.matchtop{display:flex;justify-content:space-between;align-items:center}.status{font-size:11px;color:#f3c46b}.teams{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;text-align:center;margin:20px 0 15px}.team{font-size:15px;font-weight:700}.team small{display:block;color:var(--muted);font-size:11px;font-weight:500;margin-top:5px}.vs{color:#74869b;font-size:11px}
+.prices{display:grid;grid-template-columns:1fr 1fr;gap:9px}.price{background:#0d1928;border:1px solid #2a3c52;border-radius:12px;padding:11px;text-align:left}.price span{display:block;color:var(--muted);font-size:11px}.price strong{font-size:23px;display:block;margin-top:4px}.price:first-child strong{color:var(--green)}.price:last-child strong{color:#ff9aab}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:17px;padding:15px;margin:14px 0}.panelhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}.panelhead b{font-size:14px}.sub{font-size:11px;color:var(--muted)}
+.tabs{display:flex;gap:6px;background:#0b1624;padding:4px;border-radius:10px}.tab{border:0;background:transparent;color:var(--muted);padding:7px 11px;border-radius:8px;font-size:11px}.tab.active{background:#263d59;color:white}
+.chartwrap{height:205px;position:relative}canvas{width:100%;height:100%;display:block}.chartlegend{display:flex;justify-content:space-between;color:var(--muted);font-size:10px;margin-top:5px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#0c1725;border-radius:11px;padding:11px 8px}.stat span{display:block;color:var(--muted);font-size:10px}.stat b{display:block;margin-top:6px;font-size:14px}
+.bookrow{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #223247;font-size:12px}.bookrow:last-child{border:0}.green{color:var(--green)}.red{color:var(--red)}
+.note{font-size:10px;color:#f2c36d;line-height:1.5;margin-top:12px}
+.bottom{position:fixed;bottom:0;left:0;right:0;background:#0b1421ed;backdrop-filter:blur(16px);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:12px 8px calc(12px + env(safe-area-inset-bottom));font-size:11px;color:var(--muted)}.bottom b{color:#fff}
+</style></head>
+<body>
+<header><div class="brand">🏀 PM NBA <span style="color:#7daeff">TERMINAL</span></div><div class="live">● DEMO MODE</div></header>
+<div class="search">⌕　搜索球队 / 比赛　　<span style="float:right">⌄</span></div>
+<div class="eyebrow">MATCH DETAIL　/　NBA</div>
+<section class="match">
+ <div class="matchtop"><span class="eyebrow">12月19日 · 北京时间 09:00</span><span class="status">● 未开始</span></div>
+ <div class="teams"><div class="team">🐶 快船<small>客队 · Los Angeles</small></div><div class="vs">VS</div><div class="team">🔥 热火<small>主队 · Miami</small></div></div>
+ <div class="prices"><div class="price"><span>快船 · 参考赔率</span><strong>19¢</strong></div><div class="price"><span>热火 · 参考赔率</span><strong>82¢</strong></div></div>
+</section>
+<section class="panel">
+ <div class="panelhead"><b>📈 价格 K 线</b><span class="sub">市场价格 · USD</span></div>
+ <div class="tabs" id="ranges"><button class="tab" data-n="24">1H</button><button class="tab active" data-n="48">6H</button><button class="tab" data-n="72">1D</button><button class="tab" data-n="96">1W</button><button class="tab" data-n="120">ALL</button></div>
+ <div class="chartwrap"><canvas id="chart"></canvas></div>
+ <div class="chartlegend"><span>低　0¢</span><span>参考价格走势</span><span>高　100¢</span></div>
+</section>
+<section class="panel">
+ <div class="panelhead"><b>市场概况</b><span class="sub">Polymarket</span></div>
+ <div class="stats"><div class="stat"><span>24H 成交量</span><b>$128.4K</b></div><div class="stat"><span>流动性</span><b>$42.8K</b></div><div class="stat"><span>价差</span><b>2¢</b></div></div>
+</section>
+<section class="panel">
+ <div class="panelhead"><b>盘口参考</b><span class="sub">示意数据</span></div>
+ <div class="bookrow"><span>快 Clippers · 买一</span><b class="green">18¢</b><span>数量 2,410</span></div>
+ <div class="bookrow"><span>快 Clippers · 卖一</span><b class="red">20¢</b><span>数量 1,860</span></div>
+ <div class="bookrow"><span>热 Heat · 买一</span><b class="green">81¢</b><span>数量 1,120</span></div>
+ <div class="bookrow"><span>热 Heat · 卖一</span><b class="red">83¢</b><span>数量 2,030</span></div>
+ <div class="note">⚠ 原型预览：当前赔率、成交量、盘口及 K 线均为演示数据，不代表 Polymarket 实时行情。接入真实 CLOB 数据后才会显示实时值。</div>
+</section>
+<nav class="bottom"><span><b>▦ 赛程</b></span><span>⌕ 搜索</span><span>◷ 提醒</span><span>◉ 我的</span></nav>
+<script>
+const canvas=document.getElementById('chart'),ctx=canvas.getContext('2d');let count=48;
+function draw(){const dpr=window.devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+const pad={l:5,r:34,t:12,b:16},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;
+ctx.font='10px -apple-system';ctx.strokeStyle='#26374c';ctx.fillStyle='#8093a9';ctx.lineWidth=1;
+[0,25,50,75,100].forEach(v=>{let y=pad.t+ch*(1-v/100);ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillText(v+'¢',w-pad.r+6,y+3)});
+let prev=21;const step=cw/count;for(let i=0;i<count;i++){let open=prev,close=Math.max(7,Math.min(94,open+(Math.sin(i*.68)*2.7)+(Math.cos(i*.23)*1.5)+(i>count*.55?-.2:.15)));let high=Math.min(98,Math.max(open,close)+Math.random()*3.5),low=Math.max(3,Math.min(open,close)-Math.random()*3.5);let x=pad.l+i*step+step*.5;let y=v=>pad.t+ch*(1-v/100);let up=close>=open;ctx.strokeStyle=up?'#32d296':'#ff6878';ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(x,y(high));ctx.lineTo(x,y(low));ctx.stroke();let top=y(Math.max(open,close)),bottom=y(Math.min(open,close));ctx.fillRect(x-Math.max(1,step*.27),top,Math.max(2,step*.54),Math.max(2,bottom-top));prev=close;}
+}
+document.getElementById('ranges').addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));count=Number(b.dataset.n);draw()});window.addEventListener('resize',draw);draw();
+</script></body></html>
