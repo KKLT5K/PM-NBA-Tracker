@@ -261,21 +261,27 @@ def draw_kline_png(candles):
   png_chunk(b"IDAT",zlib.compress(raw,6))+png_chunk(b"IEND",b""))
 
 async def get_kline_history(token, period):
- now=int(datetime.now(timezone.utc).timestamp())
+ # 2026 年新版 Polymarket Data API v2：token_id + interval/bucket_seconds，
+ # 响应为 data[{timestamp, price, resolution_seconds}]。
  settings={
-  "1h":(3600,1),"6h":(21600,5),"1d":(86400,15),
-  "1w":(604800,60),"all":(None,1440)
+  "1h":("1h",60),"6h":("6h",60),"1d":("1d",300),
+  "1w":("1w",1800),"all":("max",None)
  }
- span,fidelity=settings[period]
- params={"market":token,"fidelity":fidelity}
- if span is None:
-  params["interval"]="max"
- else:
-  params["startTs"]=now-span
-  params["endTs"]=now
- data=await get(C+"/prices-history",params)
- history=data.get("history",[]) if isinstance(data,dict) else []
- history=[p for p in history if isinstance(p,dict) and p.get("t") is not None and p.get("p") is not None]
+ interval,bucket_seconds=settings[period]
+ params={"token_id":token,"interval":interval}
+ if bucket_seconds is not None:params["bucket_seconds"]=bucket_seconds
+ history=[]
+ while True:
+  data=await get("https://data-api.polymarket.com/v2/prices-history",params)
+  if not isinstance(data,dict):break
+  rows=data.get("data",[])
+  for point in rows if isinstance(rows,list) else []:
+   if isinstance(point,dict) and point.get("timestamp") is not None and point.get("price") is not None:
+    history.append({"t":point["timestamp"],"p":point["price"]})
+  pagination=data.get("pagination") or {}
+  cursor=pagination.get("next_cursor")
+  if not pagination.get("has_more") or not cursor:break
+  params=dict(params,cursor=cursor)
  history.sort(key=lambda p:int(p["t"]))
  if not history:raise RuntimeError("Polymarket 暂无该周期历史价格")
  candles=make_candles(history,period)
