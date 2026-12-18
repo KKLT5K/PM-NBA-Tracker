@@ -424,10 +424,10 @@ async def refresh_live(u,c):
     if "Message is not modified" not in str(edit_error):
      raise
   await q.answer("🎉 已获取最新 PM 盘口")
-   except Exception:
+ except Exception:
   log.exception("today odds refresh failed")
   await q.answer("⚠️ 刷新失败")
-  
+
 async def show_day(u,day_offset,edit=False,page_offset=0):
  try:
   await load()
