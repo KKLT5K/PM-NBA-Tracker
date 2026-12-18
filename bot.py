@@ -377,7 +377,7 @@ async def panel_action(u,c):
    hits.sort(key=rank_team_market)
    msg,keyboard=await render(hits[0])
    back=InlineKeyboardButton("⬅️ 返回赛程",callback_data=f"p:{return_day}:{int(return_offset)}")
-   keyboard=InlineKeyboardMarkup(keyboard.inline_keyboard+[[back]])
+   keyboard=InlineKeyboardMarkup(list(keyboard.inline_keyboard)+[[back]])
    await q.message.edit_text(msg,parse_mode="Markdown",reply_markup=keyboard,disable_web_page_preview=True)
    await q.answer(f"已打开{CN.get(selected_team,selected_team)}的比赛")
   except Exception:
