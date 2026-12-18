@@ -38,7 +38,7 @@ class KlineSmokeTests(unittest.TestCase):
         ns = load_functions("png_chunk", "draw_kline_png")
         candles = [(0, 0.40, 0.48, 0.39, 0.46), (60, 0.46, 0.49, 0.41, 0.43)]
         png = ns["draw_kline_png"](candles)
-        self.assertTrue(png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+        self.assertTrue(png.startswith(bytes([137]) + b"PNG" + bytes([13, 10, 26, 10])))
         self.assertEqual(struct.unpack(">II", png[16:24]), (720, 420))
         pos = 8
         idat = b""
