@@ -571,10 +571,10 @@ async def refresh(u,c):
     if "Message is not modified" not in str(edit_error):
      raise
   await q.answer("✅ 已获取最新盘口")
-   except Exception:
+ except Exception:
   log.exception("market odds refresh failed")
   await q.answer("⚠️ 刷新失败")
-  
+
 async def init(app):
  global HTTP
  HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
