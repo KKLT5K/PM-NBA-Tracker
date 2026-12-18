@@ -312,8 +312,12 @@ async def today(u,c,edit=False,page_offset=0):
   day=datetime.now(tz).date()
   games=await schedule_source(day)
   if not games:
-   if edit:return False
-   await u.message.reply_text("Polymarket 暂时没有今日 NBA 胜负市场。")
+   empty_text="🏀 PM NBA / 今日赛程\n\n📭 Polymarket 暂时没有今日 NBA 胜负市场。\n\n可以查看明日赛程，或稍后重新查询。"
+   empty_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   if edit:
+    await u.message.edit_text(empty_text,reply_markup=empty_markup)
+    return "updated"
+   await u.message.reply_text(empty_text,reply_markup=empty_markup)
    return False
   market_by_pair={}
   for m in MARKETS:
