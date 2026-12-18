@@ -7,6 +7,21 @@ TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarke
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
 for n in ("httpx","httpcore","telegram","telegram.ext"): logging.getLogger(n).setLevel(logging.WARNING)
 log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]
+
+# Telegram 原生消息特效：成功礼花、失败反对手势。
+SUCCESS_EFFECT_ID="5046509860389126442"  # 🎉
+FAILURE_EFFECT_ID="5104858069142078462"  # 👎
+
+async def send_refresh_effect(q,success,detail=""):
+ text=("🎉 PM 赔率刷新成功" if success else "⚠️ PM 赔率刷新失败")
+ if detail:text+="\n"+detail
+ effect_id=SUCCESS_EFFECT_ID if success else FAILURE_EFFECT_ID
+ try:
+  await q.message.reply_text(text,api_kwargs={"message_effect_id":effect_id})
+ except Exception:
+  log.exception("Telegram message effect failed; sending plain fallback")
+  await q.message.reply_text(text)
+
 ALIASES={"掘金":"nuggets","金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","开拓":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","湖":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","76":"76ers","7":"76ers","人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors","奇":"wizards","凯":"celtics","勇":"warriors","船":"clippers","牛":"bulls","网":"nets","鹿":"bucks","雷":"thunder","狼":"timberwolves","侠":"mavericks","火":"rockets","刺":"spurs","鹰":"hawks","热":"heat","魔":"magic","蜂":"hornets","龙":"raptors","王":"kings","爵":"jazz","步":"pacers","活":"pistons","骑":"cavaliers","尼":"knicks","鹈":"pelicans"}
 CN={"nuggets":"掘金","trail blazers":"开拓者","blazers":"开拓者","lakers":"湖人","clippers":"快船","warriors":"勇士","suns":"太阳","mavericks":"独行侠","rockets":"火箭","spurs":"马刺","thunder":"雷霆","timberwolves":"森林狼","grizzlies":"灰熊","pelicans":"鹈鹕","kings":"国王","jazz":"爵士","bucks":"雄鹿","celtics":"凯尔特人","knicks":"尼克斯","nets":"篮网","76ers":"76人","cavaliers":"骑士","pacers":"步行者","pistons":"活塞","bulls":"公牛","hawks":"老鹰","heat":"热火","magic":"魔术","hornets":"黄蜂","wizards":"奇才","raptors":"猛龙"}
 EX=re.compile(r"spread|\bo/?u\b|over/under|total points|player|rebounds|assists|3-pointers|quarter|first half|team total|handicap",re.I)
@@ -264,11 +279,11 @@ async def start(u,c):
 async def panel_action(u,c):
  q=u.callback_query
  action=q.data[2:]
- if action=="refresh":
+ if action.startswith("refresh"):
   try:
    class PanelUpdate: pass
    fake=PanelUpdate();fake.message=q.message
-   is_tomorrow="明日赛程" in (q.message.text or "")
+   is_tomorrow="明日赛程" in (q.message.text or "") or "续" in (q.message.text or "")
    page_offset=0
    if is_tomorrow:
     match=re.search(r"续\s*(\d+)-(\d+)",q.message.text or "")
@@ -277,14 +292,18 @@ async def panel_action(u,c):
    else:
     result=await today(fake,c,edit=True)
    if result is False:
-    await q.answer("⚠️ 未能完整获取最新 CLOB 盘口，请稍后重试。")
+    await q.answer("⚠️ 最新盘口获取失败")
+    await send_refresh_effect(q,False,"未能完整获取最新 CLOB 盘口，请稍后重试。")
    elif result == "unchanged":
-    await q.answer("✅ 已重新获取最新 PM 盘口，赔率无变化")
+    await q.answer("✅ 盘口已刷新")
+    await send_refresh_effect(q,True,"已获取最新盘口，赔率无变化。")
    else:
-    await q.answer("✅ 已重新获取最新 PM 盘口，赔率已更新")
+    await q.answer("✅ 赔率已更新")
+    await send_refresh_effect(q,True,"已获取最新盘口，赔率已变化。")
   except Exception:
    log.exception("panel refresh failed")
-   await q.answer("⚠️ 刷新失败，请稍后重试。")
+   await q.answer("⚠️ 刷新失败")
+   await send_refresh_effect(q,False,"获取最新盘口失败，请稍后重试。")
   return
  await q.answer()
  if action=="today":
@@ -422,10 +441,12 @@ async def refresh_live(u,c):
    except Exception as edit_error:
     if "Message is not modified" not in str(edit_error):
      raise
-  await q.answer("✅ 赔率更新成功")
+  await q.answer("✅ 已获取最新盘口")
+  await send_refresh_effect(q,True,"单场盘口已重新获取。")
  except Exception:
   log.exception("today odds refresh failed")
-  await q.answer("⚠️ 刷新失败，请稍后重试。")
+  await q.answer("⚠️ 刷新失败")
+  await send_refresh_effect(q,False,"单场盘口获取失败，请稍后重试。")
 
 async def show_day(u,day_offset,edit=False,page_offset=0):
  try:
@@ -569,10 +590,12 @@ async def refresh(u,c):
    except Exception as edit_error:
     if "Message is not modified" not in str(edit_error):
      raise
-  await q.answer("✅ 赔率更新成功")
+  await q.answer("✅ 已获取最新盘口")
+  await send_refresh_effect(q,True,"单场盘口已重新获取。")
  except Exception:
   log.exception("market odds refresh failed")
-  await q.answer("⚠️ 刷新失败，请稍后重试。")
+  await q.answer("⚠️ 刷新失败")
+  await send_refresh_effect(q,False,"单场盘口获取失败，请稍后重试。")
 
 async def init(app):
  global HTTP
