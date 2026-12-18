@@ -291,9 +291,9 @@ async def show_kline(q, market, side, period):
  current=await polymarket_display_price(token)
  current_text=(fmt(current) if current is not None else "暂无实时盘口")
  low=min(c[3] for c in candles);high=max(c[2] for c in candles)
- caption=(f"📈 Polymarket 历史价格 · {label}\\n"
-  f"周期：{period.upper()}  |  当前盘口：{current_text}\\n"
-  f"区间：{fmt(low)}–{fmt(high)}  |  K线：{len(candles)} 根\\n"
+ caption=(f"📈 Polymarket 历史价格 · {label}\n"
+  f"周期：{period.upper()}  |  当前盘口：{current_text}\n"
+  f"区间：{fmt(low)}–{fmt(high)}  |  K线：{len(candles)} 根\n"
   f"数据：Polymarket /prices-history（真实采样点聚合 OHLC）")
  key=market.get("id") or market.get("yes","")
  if len(key)>55:key=market.get("yes","")[:45]
@@ -330,7 +330,7 @@ async def kline_callback(u,c):
   await show_kline(q,market,side,period)
  except Exception as e:
   log.exception("Polymarket K-line render failed")
-  try:await q.answer("⚠️ K线暂时无法生成："+str(e)[:150],show_alert=True)
+  try:await q.message.reply_text("⚠️ K线暂时无法生成："+str(e)[:150])
   except Exception:pass
 
 async def opening_price(token):
