@@ -437,11 +437,11 @@ async def panel_action(u,c):
    if len(parts)==4 and parts[1]=="back":
     return_day=parts[2];return_offset=int(parts[3])
     if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
-    await q.answer()
     class PanelUpdate: pass
     fake=PanelUpdate();fake.message=q.message
     result=await (today(fake,c,edit=True,page_offset=return_offset) if return_day=="today" else show_day(fake,1,edit=True,page_offset=return_offset))
-    if result is False:await q.answer("⚠️ 返回赛程失败，请重新查询")
+    if result is False:await q.answer("⚠️ 返回赛程失败，请重新查询",show_alert=True)
+    else:await q.answer("已返回原赛程")
     return
    if len(parts)==5 and parts[1]=="refresh":
     market_key=parts[2];return_day=parts[3];return_offset=int(parts[4])
