@@ -7,7 +7,7 @@ TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarke
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
 for n in ("httpx","httpcore","telegram","telegram.ext"): logging.getLogger(n).setLevel(logging.WARNING)
 log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]
-ALIASES={"掘金":"nuggets","金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","湖":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","76":"76ers","7":"76ers","人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors","奇":"wizards","凯":"celtics","勇":"warriors","船":"clippers","牛":"bulls","网":"nets","鹿":"bucks","雷":"thunder","狼":"timberwolves","侠":"mavericks","火":"rockets","刺":"spurs","鹰":"hawks","热":"heat","魔":"magic","蜂":"hornets","龙":"raptors","王":"kings","爵":"jazz","步":"pacers","活":"pistons","骑":"cavaliers","尼":"knicks","鹈":"pelicans"}
+ALIASES={"掘金":"nuggets","金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","开拓":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","湖":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","76":"76ers","7":"76ers","人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors","奇":"wizards","凯":"celtics","勇":"warriors","船":"clippers","牛":"bulls","网":"nets","鹿":"bucks","雷":"thunder","狼":"timberwolves","侠":"mavericks","火":"rockets","刺":"spurs","鹰":"hawks","热":"heat","魔":"magic","蜂":"hornets","龙":"raptors","王":"kings","爵":"jazz","步":"pacers","活":"pistons","骑":"cavaliers","尼":"knicks","鹈":"pelicans"}
 CN={"nuggets":"掘金","trail blazers":"开拓者","blazers":"开拓者","lakers":"湖人","clippers":"快船","warriors":"勇士","suns":"太阳","mavericks":"独行侠","rockets":"火箭","spurs":"马刺","thunder":"雷霆","timberwolves":"森林狼","grizzlies":"灰熊","pelicans":"鹈鹕","kings":"国王","jazz":"爵士","bucks":"雄鹿","celtics":"凯尔特人","knicks":"尼克斯","nets":"篮网","76ers":"76人","cavaliers":"骑士","pacers":"步行者","pistons":"活塞","bulls":"公牛","hawks":"老鹰","heat":"热火","magic":"魔术","hornets":"黄蜂","wizards":"奇才","raptors":"猛龙"}
 EX=re.compile(r"spread|\bo/?u\b|over/under|total points|player|rebounds|assists|3-pointers|quarter|first half|team total|handicap",re.I)
 async def get(url,p=None):
@@ -204,8 +204,8 @@ def alias(s):
   if a in t:return ALIASES[a]
  # 30 支球队中文全名支持任意连续片段搜索，例如“森林”匹配森林狼、“尔特”匹配凯尔特人。
  if t:
-  matches=[key for key,name in CN.items() if t in name.lower()]
-  if len(matches)==1:return matches[0]
+  matches={key for key,name in CN.items() if t in name.lower()}
+  if len(matches)==1:return next(iter(matches))
  return t
 async def render(m,prices=None):
  a,b=team_names(m)
@@ -238,14 +238,11 @@ async def panel_action(u,c):
  action=q.data[2:]
  if action=="refresh":
   try:
-   await load()
-   sem=asyncio.Semaphore(8)
-   async def check(token):
-    async with sem:return await polymarket_display_price(token)
-   tokens=[t for m in MARKETS for t in (m.get("yes"),m.get("no")) if t]
-   results=await asyncio.gather(*(check(t) for t in tokens))
-   ok=sum(x is not None for x in results)
-   await q.answer("✅ 刷新成功" if ok else "⚠️ 暂无有效盘口")
+   class PanelUpdate: pass
+   fake=PanelUpdate();fake.message=q.message
+   is_tomorrow="明日赛程" in (q.message.text or "")
+   success=await (show_day(fake,1,edit=True) if is_tomorrow else today(fake,c,edit=True))
+   await q.answer("✅ 已重新获取赔率" if success else "⚠️ 刷新失败，请稍后重试。")
   except Exception:
    log.exception("panel refresh failed")
    await q.answer("⚠️ 刷新失败，请稍后重试。")
@@ -262,15 +259,16 @@ async def panel_action(u,c):
  elif action=="search":
   await q.message.reply_text("请直接发送球队名称，例如：76人、7、人、森林狼、狼。")
 
-async def today(u,c):
+async def today(u,c,edit=False):
  try:
   await load()
   tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()
   games=await schedule_source(day)
   if not games:
+   if edit:return False
    await u.message.reply_text("Polymarket 暂时没有今日 NBA 胜负市场。")
-   return
+   return False
   market_by_pair={}
   for m in MARKETS:
    a,b=team_names(m);ka,kb=team_key(a),team_key(b)
@@ -328,10 +326,14 @@ async def today(u,c):
    if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
-   await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+   if edit:await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
+   else:await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+  return True
  except Exception:
   log.exception("today schedule failed")
+  if edit:return False
   await u.message.reply_text("读取今日 NBA 赛程失败，请稍后再试。")
+  return False
 
 async def refresh_live(u,c):
  q=u.callback_query
@@ -379,7 +381,7 @@ async def refresh_live(u,c):
   log.exception("today odds refresh failed")
   await q.answer("⚠️ 刷新失败，请稍后重试。")
 
-async def show_day(u,day_offset):
+async def show_day(u,day_offset,edit=False):
  try:
   await load()
   tz=ZoneInfo("Asia/Shanghai")
@@ -398,8 +400,9 @@ async def show_day(u,day_offset):
    if pair not in official:
     official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
   if not official:
+   if edit:return False
    await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
-   return
+   return False
   market_by_pair={}
   for m in MARKETS:
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
@@ -440,10 +443,14 @@ async def show_day(u,day_offset):
    if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
-   await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+   if edit:await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
+   else:await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+  return True
  except Exception as e:
   log.warning("day schedule failed: %s",e)
+  if edit:return False
   await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
+  return False
 async def tomorrow(u,c):
  await show_day(u,1)
 
@@ -472,8 +479,10 @@ async def search(u,c):
    dt=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
    seconds=(dt.astimezone(timezone.utc)-now).total_seconds()
-   if seconds>=0:return (0,seconds,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
-   return (1,abs(seconds),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   # 当前正在进行的比赛优先于未来场次；其次才是最近的未开赛比赛。
+   if -4*3600<=seconds<0:return (0,abs(seconds),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   if seconds>=0:return (1,seconds,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   return (2,abs(seconds),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
   except Exception:
    return (2,0,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
  hits.sort(key=market_rank)
