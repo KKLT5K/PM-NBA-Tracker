@@ -360,7 +360,7 @@ async def rich_edit_detail(message,m,prices,return_day,return_offset):
  try:
   await telegram_rich_call("editMessageText",{
    "chat_id":message.chat_id,"message_id":message.message_id,
-   "rich_message":{"blocks":blocks}
+   "rich_message":{"blocks":blocks},"reply_markup":{"inline_keyboard":[]}
   })
   return True
  except Exception as e:
