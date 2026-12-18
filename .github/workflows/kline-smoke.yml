@@ -1,6 +1,9 @@
 name: Isolated K-line smoke tests
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - feature/pm-kline-detail
