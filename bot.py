@@ -119,46 +119,51 @@ async def load():
  MARKETS=list(found.values())[:500];log.info("Loaded %d active Polymarket NBA winner markets",len(MARKETS))
 
 async def polymarket_display_price(token):
- """Match Polymarket UI: midpoint normally; last trade when spread exceeds 10c."""
+ """Fetch a fresh CLOB order book; never substitute Gamma snapshots."""
  if not token:return None
+ fetched_at=datetime.now(timezone.utc).isoformat(timespec="seconds")
  try:
   book=await get(C+"/book",{"token_id":token})
   bids=book.get("bids") or [];asks=book.get("asks") or []
-  bid=max((float(x["price"]) for x in bids if x.get("price") is not None),default=None)
-  ask=min((float(x["price"]) for x in asks if x.get("price") is not None),default=None)
-  last=book.get("last_trade_price")
-  last=float(last) if last is not None else None
-  if bid is not None and ask is not None:
-   spread=ask-bid
-   value=last if spread>0.10 and last is not None else (bid+ask)/2
-  else:
+  if not bids or not asks:
+   raise RuntimeError("CLOB order book is missing bids or asks")
+  bid=max(float(x["price"]) for x in bids if x.get("price") is not None)
+  ask=min(float(x["price"]) for x in asks if x.get("price") is not None)
+  if not (0<=bid<=1 and 0<=ask<=1) or bid>ask:
+   raise RuntimeError("CLOB best bid/ask is invalid")
+  raw_last=book.get("last_trade_price")
+  last=float(raw_last) if raw_last is not None else None
+  if last is not None and not 0<=last<=1:
+   raise RuntimeError("CLOB last trade price is invalid")
+  spread=ask-bid
+  if spread>0.10:
+   if last is None:
+    raise RuntimeError("CLOB spread exceeds 10c and no last trade is available")
    value=last
-  if value is not None and 0<=value<=1:return value
-  raise RuntimeError("Polymarket order book has no usable display price")
+  else:
+   value=(bid+ask)/2
+  log.info("CLOB quote fetched_at=%s token=%s bid=%.4f ask=%.4f last=%s display=%.4f",fetched_at,str(token)[:12],bid,ask,last,value)
+  return value
  except Exception as e:
-  log.warning("Display quote failed token=%s: %s",str(token)[:12],e)
+  log.warning("CLOB quote failed fetched_at=%s token=%s: %s",fetched_at,str(token)[:12],e)
   return None
 
 async def price(t):
  return await polymarket_display_price(t)
 
 async def polymarket_display_prices(m):
- """Read both binary outcomes and reject impossible paired probabilities."""
+ """Both outcome prices must come from valid, freshly fetched CLOB books."""
  pa,pb=await asyncio.gather(
   polymarket_display_price(m.get("yes")),
   polymarket_display_price(m.get("no"))
  )
- if pa is not None and pb is not None and 0.85 <= pa+pb <= 1.15:
-  return pa,pb
- # A binary market's two outcomes cannot both be 100c (or sum far from 100c).
- # If the two live CLOB books disagree, use Gamma's paired outcome snapshot only
- # when it is internally complementary; otherwise show unavailable, never false 100/100.
- ga,gb=market_prices(m)
- if ga is not None and gb is not None and 0.85 <= ga+gb <= 1.15:
-  log.warning("CLOB outcome prices inconsistent; using validated Gamma pair market=%s clob=(%s,%s) gamma=(%s,%s)",m.get("id"),pa,pb,ga,gb)
-  return ga,gb
- log.error("No consistent binary price pair market=%s clob=(%s,%s) gamma=(%s,%s)",m.get("id"),pa,pb,ga,gb)
- return None,None
+ if pa is None or pb is None:
+  log.error("CLOB binary quote incomplete market=%s prices=(%s,%s)",m.get("id"),pa,pb)
+  return None,None
+ if not 0.85 <= pa+pb <= 1.15:
+  log.error("CLOB binary quote inconsistent market=%s prices=(%s,%s) sum=%.4f",m.get("id"),pa,pb,pa+pb)
+  return None,None
+ return pa,pb
 
 async def require_live_prices(m):
  pa,pb=await polymarket_display_prices(m)
@@ -353,7 +358,7 @@ async def today(u,c,edit=False):
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"])))
+     a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else polymarket_display_prices(m))
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
      cards.append((f"{i:02d}  ·  {time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
