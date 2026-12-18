@@ -354,8 +354,15 @@ async def today(u,c,edit=False):
    if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
-   if edit:await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
-   else:await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+   if edit:
+    try:
+     await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
+    except Exception as edit_error:
+     # Telegram 报“Message is not modified”表示已成功获取最新数据，只是赔率和原消息相同。
+     if "Message is not modified" not in str(edit_error):
+      raise
+   else:
+    await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
   return True
  except Exception:
   log.exception("today schedule failed")
