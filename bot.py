@@ -287,6 +287,16 @@ async def panel_action(u,c):
    await q.answer("⚠️ 刷新失败：获取最新 PM 盘口失败")
   return
  await q.answer()
+ page_match=re.fullmatch(r"(today|tomorrow):(\d+)",action)
+ if page_match:
+  page_offset=int(page_match.group(2))
+  class PanelUpdate: pass
+  fake=PanelUpdate();fake.message=q.message
+  if page_match.group(1)=="today":
+   await today(fake,c,edit=True,page_offset=page_offset)
+  else:
+   await show_day(fake,1,edit=True,page_offset=page_offset)
+  return
  if action=="home":
   text="🏀 PM NBA 赔率终端\n\n📅 北京时间\n🟢 机器人运行正常\n🔗 数据来源：Polymarket\n\n选择功能，或直接发送球队名称查询。"
   keyboard=InlineKeyboardMarkup([
@@ -370,14 +380,17 @@ async def today(u,c,edit=False,page_offset=0):
     else:
      line=f"{away_name}  赔率暂不可用\n{home_name}"
      cards.append((f"{i:02d}  ·  {time}  ·  🕒 未开始\n{line}",None))
-  page_offsets=[page_offset] if edit else range(0,len(cards),6)
+  page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新打开今日赛程")
    part=cards[off:off+6]
    body="\n──────────────\n".join(x[0] for x in part)
    if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
-   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   nav=[]
+   if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:today:{max(0,off-6)}"))
+   if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:today:{off+6}"))
+   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
    if edit:
     old_body=u.message.text or ""
     if body!=old_body:
@@ -497,13 +510,16 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
    cards.append(f"{i:02d}  ·  {e['dt'].strftime('%H:%M')}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
-  page_offsets=[page_offset] if edit else list(range(0,len(cards),6))
+  page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
    part=cards[off:off+6];body="\n──────────────\n".join(part)
    if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
-   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   nav=[]
+   if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:tomorrow:{max(0,off-6)}"))
+   if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:tomorrow:{off+6}"))
+   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
    if edit:
     old_body=u.message.text or ""
     if body!=old_body:
