@@ -238,7 +238,12 @@ async def render(m,prices=None):
  except Exception:
   dt=None
   date_line="📅 比赛时间：暂未公布"
- if dt is not None:
+ # 用户规则：任一方赔率达到 100¢（按界面分值四舍五入）时，显示已结束。
+ # 使用 99.5¢ 阈值，与 fmt() 的 ROUND_HALF_UP 显示规则保持一致。
+ price_resolved=(pa is not None and pa>=0.995) or (pb is not None and pb>=0.995)
+ if price_resolved:
+  state_line="🏁 已结束"
+ elif dt is not None:
   state_line="🕒 未开始" if dt>datetime.now(ZoneInfo("Asia/Shanghai")) else "🔴 正在进行"
  else:
   state_line="⚪ 状态待确认"
