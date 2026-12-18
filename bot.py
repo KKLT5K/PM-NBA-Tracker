@@ -298,10 +298,11 @@ async def show_kline(q, market, side, period):
  current=await polymarket_display_price(token)
  current_text=(fmt(current) if current is not None else "暂无实时盘口")
  low=min(c[3] for c in candles);high=max(c[2] for c in candles)
+ period_label={"1h":"1H","6h":"6H","1d":"1D","1w":"1W","all":"全部可用历史"}[period]
  caption=(f"📈 Polymarket 历史价格 · {label}\n"
-  f"周期：{period.upper()}  |  当前盘口：{current_text}\n"
+  f"周期：{period_label}  |  当前盘口：{current_text}\n"
   f"区间：{fmt(low)}–{fmt(high)}  |  K线：{len(candles)} 根\n"
-  f"数据：Polymarket /prices-history（真实采样点聚合 OHLC）")
+  f"数据：Polymarket Data API v2（真实采样点聚合 OHLC）")
  key=market.get("id") or market.get("yes","")
  if len(key)>55:key=market.get("yes","")[:45]
  buttons=[
