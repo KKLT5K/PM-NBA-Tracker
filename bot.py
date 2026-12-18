@@ -269,8 +269,13 @@ async def panel_action(u,c):
    class PanelUpdate: pass
    fake=PanelUpdate();fake.message=q.message
    is_tomorrow="明日赛程" in (q.message.text or "")
-   success=await (show_day(fake,1,edit=True) if is_tomorrow else today(fake,c,edit=True))
-   await q.answer("✅ 已重新获取赔率" if success else "⚠️ 刷新失败，请稍后重试。")
+   result=await (show_day(fake,1,edit=True) if is_tomorrow else today(fake,c,edit=True))
+   if result is False:
+    await q.answer("⚠️ 未能完整获取最新 CLOB 盘口，请稍后重试。")
+   elif result == "unchanged":
+    await q.answer("✅ 已重新获取最新 PM 盘口，赔率无变化")
+   else:
+    await q.answer("✅ 已重新获取最新 PM 盘口，赔率已更新")
   except Exception:
    log.exception("panel refresh failed")
    await q.answer("⚠️ 刷新失败，请稍后重试。")
@@ -331,7 +336,7 @@ async def today(u,c,edit=False):
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await polymarket_display_prices(m)
+     a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else polymarket_display_prices(m))
      price_map={team_key(a):pa,team_key(b):pb}
      line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
      cards.append((f"{i:02d}  ·  {time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
@@ -341,7 +346,7 @@ async def today(u,c,edit=False):
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"]))
+     a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else asyncio.gather(polymarket_display_price(m["yes"]),polymarket_display_price(m["no"])))
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
      cards.append((f"{i:02d}  ·  {time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
@@ -355,15 +360,15 @@ async def today(u,c,edit=False):
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
    if edit:
-    try:
+    old_body=u.message.text or ""
+    if body!=old_body:
      await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
-    except Exception as edit_error:
-     # Telegram 报“Message is not modified”表示已成功获取最新数据，只是赔率和原消息相同。
-     if "Message is not modified" not in str(edit_error):
-      raise
+     changed=True
+    else:
+     changed=False
    else:
     await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
-  return True
+  return ("updated" if changed else "unchanged") if edit else True
  except Exception:
   log.exception("today schedule failed")
   if edit:return False
@@ -454,7 +459,7 @@ async def show_day(u,day_offset,edit=False):
   async def get_prices(m):
    if not m:return (None,None,None,None)
    async with sem:
-    return await polymarket_display_prices(m)
+    return await (require_live_prices(m) if edit else polymarket_display_prices(m))
   vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
   cards=[]
   for i,(g,pv) in enumerate(zip(games,vals),1):
@@ -478,9 +483,16 @@ async def show_day(u,day_offset,edit=False):
    if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
-   if edit:await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
-   else:await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
-  return True
+   if edit:
+    old_body=u.message.text or ""
+    if body!=old_body:
+     await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
+     changed=True
+    else:
+     changed=False
+   else:
+    await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+  return ("updated" if changed else "unchanged") if edit else True
  except Exception as e:
   log.warning("day schedule failed: %s",e)
   if edit:return False
