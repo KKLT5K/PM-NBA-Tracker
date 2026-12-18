@@ -272,21 +272,21 @@ async def panel_action(u,c):
    is_tomorrow="明日赛程" in (q.message.text or "") or "续" in (q.message.text or "")
    page_offset=0
    if is_tomorrow:
-    match=re.search(r"续\s*(\d+)-(\d+)",q.message.text or "")
+    match=re.search(r"续\\s*(\\d+)-(\\d+)",q.message.text or "")
     if match:page_offset=int(match.group(1))-1
     result=await show_day(fake,1,edit=True,page_offset=page_offset)
    else:
     result=await today(fake,c,edit=True)
    if result is False:
     await q.answer("⚠️ 刷新失败：未能完整获取最新 CLOB 盘口")
-       elif result == "unchanged":
+   elif result == "unchanged":
     await q.answer("🎉 已获取最新 PM 盘口，赔率无变化")
-       else:
+   else:
     await q.answer("🎉 已获取最新 PM 盘口，赔率已更新")
-      except Exception:
+  except Exception:
    log.exception("panel refresh failed")
    await q.answer("⚠️ 刷新失败：获取最新 PM 盘口失败")
-     return
+  return
  await q.answer()
  if action=="today":
   class PanelUpdate: pass
