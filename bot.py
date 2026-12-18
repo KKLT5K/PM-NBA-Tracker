@@ -267,7 +267,7 @@ async def panel_action(u,c):
  action=q.data[2:]
  if action.startswith("refresh"):
   try:
-   match=re.fullmatch(r"refresh(?::(\\d+))?",action)
+   match=re.fullmatch(r"refresh(?::([0-9]+))?",action)
    page_offset=int(match.group(1)) if match and match.group(1) else 0
    class PanelUpdate: pass
    fake=PanelUpdate();fake.message=q.message
@@ -288,7 +288,7 @@ async def panel_action(u,c):
   return
  await q.answer()
  if action=="home":
-  text="🏀 PM NBA 赔率终端\\n\\n📅 北京时间\\n🟢 机器人运行正常\\n🔗 数据来源：Polymarket\\n\\n选择功能，或直接发送球队名称查询。"
+  text="🏀 PM NBA 赔率终端\n\n📅 北京时间\n🟢 机器人运行正常\n🔗 数据来源：Polymarket\n\n选择功能，或直接发送球队名称查询。"
   keyboard=InlineKeyboardMarkup([
    [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
    [InlineKeyboardButton("🔎 球队查询",callback_data="p:search"),InlineKeyboardButton("🔄 刷新赔率",callback_data="p:refresh")],
@@ -303,7 +303,7 @@ async def panel_action(u,c):
   fake=PanelUpdate();fake.message=q.message
   await show_day(fake,1,edit=True,page_offset=0)
  elif action=="search":
-  await q.message.edit_text("🔎 球队查询\\n\\n请直接发送球队名称，例如：76人、森林狼、湖人。",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]]))
+  await q.message.edit_text("🔎 球队查询\n\n请直接发送球队名称，例如：76人、森林狼、湖人。",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]]))
 
 async def today(u,c,edit=False,page_offset=0):
  try:
