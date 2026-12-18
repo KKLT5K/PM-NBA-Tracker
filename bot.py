@@ -490,7 +490,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    part=cards[off:off+6];body="\n──────────────\n".join(part)
    if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
-   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新全部赔率",callback_data="p:refresh")]]) if off==0 else None
+   markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新本页赔率",callback_data="p:refresh")]])
    if edit:
     old_body=u.message.text or ""
     if body!=old_body:
