@@ -1,0 +1,25 @@
+name: Isolated K-line smoke tests
+
+on:
+  push:
+    branches:
+      - feature/pm-kline-detail
+    paths:
+      - "bot.py"
+      - "tests/**"
+      - ".github/workflows/kline-smoke.yml"
+
+jobs:
+  kline-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile bot without starting it
+        run: python -m py_compile bot.py
+      - name: Run isolated K-line tests
+        run: python -m unittest discover -s tests -v
