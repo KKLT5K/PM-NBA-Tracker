@@ -264,8 +264,9 @@ async def get_kline_history(token, period):
  # 2026 年新版 Polymarket Data API v2：token_id + interval/bucket_seconds，
  # 响应为 data[{timestamp, price, resolution_seconds}]。
  settings={
-  "1h":("1h",60),"6h":("6h",60),"1d":("1d",300),
-  "1w":("1w",1800),"all":("max",None)
+  # 让图上每个周期的蜡烛数量保持可读，单位为秒。
+  "1h":("1h",60),"6h":("6h",300),"1d":("1d",900),
+  "1w":("1w",3600),"all":("max",None)
  }
  interval,bucket_seconds=settings[period]
  params={"token_id":token,"interval":interval}
