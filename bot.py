@@ -228,20 +228,22 @@ async def telegram_rich_call(method,payload):
  return data.get("result")
 
 def schedule_rich_blocks(day,label,offset,part,total):
- # Mobile-first table: keep full team names, put each price on the next line.
+ # Keep the existing table layout; make only the team name an in-cell callback button.
+ day_kind="today" if label=="今日" else "tomorrow"
  def team_cell(line):
   line=str(line).strip().replace("@","")
   tokens=line.split()
   if not tokens:return "—"
   if len(tokens)==1:return tokens[0]
-  # The first token is the fixed zodiac/avatar marker; the final token is the price.
-  # Everything between them remains the full team name, regardless of length.
   price=tokens[-1]
   team=" ".join(tokens[1:-1]).strip()
-  if not team:
-   return f"{tokens[0]}\n{price}"
-  return f"{tokens[0]} {team}\n{price}"
-
+  if not team:return f"{tokens[0]}\n{price}"
+  full_name=f"{tokens[0]} {team}"
+  key=team_key(team)
+  return [
+   {"type":"button","button":{"text":full_name,"callback_data":f"p:team:{key}:{day_kind}:{offset}","style":"link"}},
+   f"\n{price}"
+  ]
  rows=[[
   {"text":"时间","is_header":True,"align":"center"},
   {"text":"客","is_header":True,"align":"center"},
@@ -343,6 +345,45 @@ async def start(u,c):
 async def panel_action(u,c):
  q=u.callback_query
  action=q.data[2:]
+
+ if action.startswith("team:"):
+  parts=action.split(":")
+  if len(parts)!=4:
+   await q.answer("球队查询参数无效",show_alert=True);return
+  _,selected_team,return_day,return_offset=parts
+  if return_day not in ("today","tomorrow"):
+   await q.answer("返回赛程参数无效",show_alert=True);return
+  try:
+   await load()
+   hits=[]
+   for market in MARKETS:
+    if market_is_ended(market):continue
+    a,b=team_names(market);ka,kb=team_key(a),team_key(b)
+    if selected_team in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:hits.append(market)
+   if not hits:
+    await q.answer("暂时没有找到这支球队的有效胜负大盘",show_alert=True);return
+   tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);today_date=now.date()
+   def rank_team_market(market):
+    try:
+     dt=datetime.fromisoformat(str(market.get("start_at") or "").replace("Z","+00:00"))
+     if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+     local=dt.astimezone(tz)
+     if local<=now:return (0,(now-local).total_seconds(),-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+     days=(local.date()-today_date).days
+     if days<=0:return (1,(local-now).total_seconds(),-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+     if days==1:return (2,(local-now).total_seconds(),-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+     return (3,days,(local-now).total_seconds(),-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+    except Exception:return (4,0,-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+   hits.sort(key=rank_team_market)
+   msg,keyboard=await render(hits[0])
+   back=InlineKeyboardButton("⬅️ 返回赛程",callback_data=f"p:{return_day}:{int(return_offset)}")
+   keyboard=InlineKeyboardMarkup(keyboard.inline_keyboard+[[back]])
+   await q.message.edit_text(msg,parse_mode="Markdown",reply_markup=keyboard,disable_web_page_preview=True)
+   await q.answer(f"已打开{CN.get(selected_team,selected_team)}的比赛")
+  except Exception:
+   log.exception("team cell callback failed")
+   await q.answer("球队查询失败，请稍后重试",show_alert=True)
+  return
  if action.startswith("refresh"):
   try:
    match=re.fullmatch(r"refresh(?::(today|tomorrow))?(?::([0-9]+))?",action)
