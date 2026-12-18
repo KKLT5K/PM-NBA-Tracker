@@ -254,11 +254,10 @@ def schedule_rich_blocks(day,label,offset,part,total):
   lines=[line.strip() for line in str(raw).splitlines() if line.strip()]
   head=lines[0] if lines else ""
   pieces=[x.strip() for x in head.split("·")]
-  game_no=pieces[0] if pieces else ""
-  game_time=pieces[1] if len(pieces)>1 else ""
-  state=pieces[2] if len(pieces)>2 else ""
+  game_time=pieces[0] if pieces else ""
+  state=pieces[1] if len(pieces)>1 else ""
   state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip() or "—"
-  time_cell=f"{game_no}\n{game_time}\n{state}"
+  time_cell=f"{game_time}\n{state}"
   away=team_cell(lines[1]) if len(lines)>1 else "—"
   home=team_cell(lines[2]) if len(lines)>2 else "—"
   rows.append([
@@ -592,27 +591,27 @@ async def today(u,c,edit=False,page_offset=0):
      line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
     else:
      line=team_row(away_name,'比分暂缺')+'\n'+team_row(home_name,'—')
-    cards.append((f"{i:02d}  ·  {time}  ·  🏁 已结束\n{line}",None))
+    cards.append((f"{time}  ·  🏁 已结束\n{line}",None))
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else polymarket_display_prices(m))
      price_map={team_key(a):pa,team_key(b):pb}
      line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
-     cards.append((f"{i:02d}  ·  {time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
+     cards.append((f"{time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
     else:
      line=team_row(away_name,'赔率暂不可用')+'\n'+team_row(home_name,'—')
-     cards.append((f"{i:02d}  ·  {time}  ·  🔴 进行中\n{line}",None))
+     cards.append((f"{time}  ·  🔴 进行中\n{line}",None))
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else polymarket_display_prices(m))
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
-     cards.append((f"{i:02d}  ·  {time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
+     cards.append((f"{time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
     else:
      line=f"{away_name}  赔率暂不可用\n{home_name}"
-     cards.append((f"{i:02d}  ·  {time}  ·  🕒 未开始\n{line}",None))
+     cards.append((f"{time}  ·  🕒 未开始\n{line}",None))
   page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新打开今日赛程")
@@ -738,7 +737,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    if status=="finished" or status in ("inprogress","live"):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
-   cards.append(f"{i:02d}  ·  {e['dt'].strftime('%H:%M')}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
+   cards.append(f"{e['dt'].strftime('%H:%M')}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
   page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
