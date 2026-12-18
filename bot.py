@@ -228,32 +228,50 @@ async def telegram_rich_call(method,payload):
  return data.get("result")
 
 def schedule_rich_blocks(day,label,offset,part,total):
- rows=[
-  [
-   {"text":"时间 / 状态","is_header":True,"align":"center"},
-   {"text":"客队 / 赔率","is_header":True,"align":"left"},
-   {"text":"主队 / 赔率","is_header":True,"align":"left"}
-  ]
- ]
+ # Mobile-first table: keep full team names, put each price on the next line.
+ def team_cell(line):
+  line=str(line).strip().replace("@","")
+  tokens=line.split()
+  if not tokens:return "—"
+  if len(tokens)==1:return tokens[0]
+  # The first token is the fixed zodiac/avatar marker; the final token is the price.
+  # Everything between them remains the full team name, regardless of length.
+  price=tokens[-1]
+  team=" ".join(tokens[1:-1]).strip()
+  if not team:
+   return f"{tokens[0]}\\n{price}"
+  return f"{tokens[0]} {team}\\n{price}"
+
+ rows=[[
+  {"text":"时间","is_header":True,"align":"center"},
+  {"text":"客","is_header":True,"align":"center"},
+  {"text":"主","is_header":True,"align":"center"}
+ ]]
  for item in part:
   raw=item[0] if isinstance(item,tuple) else item
   lines=[line.strip() for line in str(raw).splitlines() if line.strip()]
-  status=lines[0] if lines else "—"
-  away=lines[1] if len(lines)>1 else "—"
-  home=lines[2] if len(lines)>2 else "—"
+  head=lines[0] if lines else ""
+  pieces=[x.strip() for x in head.split("·")]
+  game_no=pieces[0] if pieces else ""
+  game_time=pieces[1] if len(pieces)>1 else ""
+  state=pieces[2] if len(pieces)>2 else ""
+  state=re.sub(r"^[^\\u4e00-\\u9fffA-Za-z]+","",state).strip() or "—"
+  time_cell=f"{game_no}\\n{game_time}\\n{state}"
+  away=team_cell(lines[1]) if len(lines)>1 else "—"
+  home=team_cell(lines[2]) if len(lines)>2 else "—"
   rows.append([
-   {"text":status,"align":"center"},
-   {"text":away,"align":"left"},
-   {"text":home,"align":"left"}
+   {"text":time_cell,"align":"center"},
+   {"text":away,"align":"center"},
+   {"text":home,"align":"center"}
   ])
- page=f"第 {offset//6+1} 页 / {(total+5)//6} 页"
- date_text=f"📅 {day.isoformat()} · 北京时间　｜　{page}"
+ page=f"{offset//6+1}/{(total+5)//6}页"
+ date_text=f"📅 {day.isoformat()} · 北京时间　{page}"
  return [
   {"type":"heading","text":f"🏀 PM NBA · {label}赛程","size":3},
   {"type":"paragraph","text":date_text},
   {"type":"divider"},
   {"type":"table","is_compact":True,"is_bordered":True,"cells":rows},
-  {"type":"footer","text":"📡 市场数据：Polymarket　·　赔率：CLOB 盘口参考价"}
+  {"type":"footer","text":"📡 Polymarket CLOB 参考赔率"}
  ]
 
 async def rich_reply_schedule(message,blocks,markup,fallback_text):
