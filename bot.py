@@ -59,16 +59,8 @@ def team_key(s):
 ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
 def market_is_ended(m):
- # 搜索和赔率查询只保留未结束赛事；超过 5 小时的开赛市场视为过期，避免旧比赛残留。
- if bool(m.get("closed")):return True
- raw=m.get("start_at") or ""
- if raw:
-  try:
-   dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-   if datetime.now(timezone.utc)-dt.astimezone(timezone.utc)>timedelta(hours=5):return True
-  except Exception:pass
- return False
+ # 只按 Polymarket 的真实市场结束状态过滤；不能用开赛已过几小时推断比赛结束。
+ return bool(m.get("closed")) or m.get("active") is False
 async def schedule_source(day,allow_market_fallback=True):
  # 赛程唯一数据源：Polymarket Gamma 市场；不请求任何第三方体育赛程或比分接口。
  tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);events={}
@@ -120,7 +112,7 @@ async def load():
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
    start_at=ev.get("startTime") or ev.get("startDate") or m.get("gameStartTime") or m.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcome_prices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":False}
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcome_prices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":bool(m.get("closed") or ev.get("closed")),"active":bool(m.get("active",ev.get("active",True)))}
    if market_is_ended(market):continue
    found[str(ids[0])]=market
  MARKETS=list(found.values())[:500];log.info("Loaded %d active Polymarket NBA winner markets",len(MARKETS))
@@ -470,21 +462,23 @@ async def search(u,c):
   if qkey in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
    hits.append(m)
  if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
- # 完全以 Polymarket 当前开放的胜负市场为准，不调用 NBA 官方赛程核验。
- # 同一球队有多个市场时：优先最近的未开赛市场；若已开赛，则选最近开赛且仍开放的市场；最后按流动性、成交量排序。
- tz=ZoneInfo("Asia/Shanghai");now=datetime.now(timezone.utc)
+ # 结果严格按：未结束且已开赛（视为进行中）→ 北京时间今天未开赛 → 明天 → 后天及以后。
+ # 是否结束只认 Polymarket closed/active 状态，不再用“开赛超过 N 小时”粗暴过滤。
+ tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);today_date=now.date()
  def market_rank(m):
   raw_start=m.get("start_at") or ""
   try:
    dt=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-   seconds=(dt.astimezone(timezone.utc)-now).total_seconds()
-   # 当前正在进行的比赛优先于未来场次；其次才是最近的未开赛比赛。
-   if -4*3600<=seconds<0:return (0,abs(seconds),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
-   if seconds>=0:return (1,seconds,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
-   return (2,abs(seconds),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   local_dt=dt.astimezone(tz)
+   if local_dt<=now:
+    return (0,(now-local_dt).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   days=(local_dt.date()-today_date).days
+   if days<=0:return (1,(local_dt-now).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   if days==1:return (2,(local_dt-now).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   return (3,days,(local_dt-now).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
   except Exception:
-   return (2,0,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   return (4,0,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
  hits.sort(key=market_rank)
  msg,kb=await render(hits[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
 async def refresh(u,c):
