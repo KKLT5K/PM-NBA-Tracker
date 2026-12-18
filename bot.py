@@ -216,6 +216,66 @@ def fmt(p):
  from decimal import Decimal,ROUND_HALF_UP
  cents=(Decimal(str(p))*100).quantize(Decimal("1"),rounding=ROUND_HALF_UP)
  return f"{cents}¢"
+
+
+async def telegram_rich_call(method,payload):
+ # Use Telegram Bot API directly so Rich Messages work even if the installed PTB wrapper predates Bot API 10.x.
+ if HTTP is None:raise RuntimeError("Telegram HTTP session is not ready")
+ async with HTTP.post(f"https://api.telegram.org/bot{TOKEN}/{method}",json=payload) as response:
+  data=await response.json(content_type=None)
+ if not data.get("ok"):
+  raise RuntimeError(data.get("description") or f"Telegram {method} failed")
+ return data.get("result")
+
+def schedule_rich_blocks(day,label,offset,part,total):
+ rows=[
+  [
+   {"text":"时间 / 状态","is_header":True,"align":"center"},
+   {"text":"客队 / 赔率","is_header":True,"align":"left"},
+   {"text":"主队 / 赔率","is_header":True,"align":"left"}
+  ]
+ ]
+ for item in part:
+  raw=item[0] if isinstance(item,tuple) else item
+  lines=[line.strip() for line in str(raw).splitlines() if line.strip()]
+  status=lines[0] if lines else "—"
+  away=lines[1] if len(lines)>1 else "—"
+  home=lines[2] if len(lines)>2 else "—"
+  rows.append([
+   {"text":status,"align":"center"},
+   {"text":away,"align":"left"},
+   {"text":home,"align":"left"}
+  ])
+ page=f"第 {offset//6+1} 页 / {(total+5)//6} 页"
+ date_text=f"📅 {day.isoformat()} · 北京时间　｜　{page}"
+ return [
+  {"type":"heading","text":f"🏀 PM NBA · {label}赛程","size":3},
+  {"type":"paragraph","text":date_text},
+  {"type":"divider"},
+  {"type":"table","is_compact":True,"is_bordered":True,"cells":rows},
+  {"type":"footer","text":"📡 市场数据：Polymarket　·　赔率：CLOB 盘口参考价"}
+ ]
+
+async def rich_reply_schedule(message,blocks,markup,fallback_text):
+ try:
+  payload={"chat_id":message.chat_id,"rich_message":{"blocks":blocks},"reply_markup":markup.to_dict()}
+  return await telegram_rich_call("sendRichMessage",payload)
+ except Exception as e:
+  log.warning("Rich Message send unavailable; using standard Telegram message: %s",e)
+  return await message.reply_text(fallback_text,reply_markup=markup,disable_web_page_preview=True)
+
+async def rich_edit_schedule(message,blocks,markup,fallback_text):
+ try:
+  payload={"chat_id":message.chat_id,"message_id":message.message_id,
+           "rich_message":{"blocks":blocks},"reply_markup":markup.to_dict()}
+  await telegram_rich_call("editMessageText",payload)
+  return True
+ except Exception as e:
+  if "message is not modified" in str(e).lower():return False
+  log.warning("Rich Message edit unavailable; using standard Telegram edit: %s",e)
+  await message.edit_text(fallback_text,reply_markup=markup,disable_web_page_preview=True)
+  return True
+
 def alias(s):
  t=s.strip().lower()
  for a in sorted(ALIASES,key=len,reverse=True):
@@ -267,11 +327,12 @@ async def panel_action(u,c):
  action=q.data[2:]
  if action.startswith("refresh"):
   try:
-   match=re.fullmatch(r"refresh(?::([0-9]+))?",action)
-   page_offset=int(match.group(1)) if match and match.group(1) else 0
+   match=re.fullmatch(r"refresh(?::(today|tomorrow))?(?::([0-9]+))?",action)
+   page_kind=match.group(1) if match and match.group(1) else ("tomorrow" if "明日赛程" in (q.message.text or "") else "today")
+   page_offset=int(match.group(2)) if match and match.group(2) else 0
    class PanelUpdate: pass
    fake=PanelUpdate();fake.message=q.message
-   is_tomorrow="明日赛程" in (q.message.text or "")
+   is_tomorrow=(page_kind=="tomorrow")
    if is_tomorrow:
     result=await show_day(fake,1,edit=True,page_offset=page_offset)
    else:
@@ -390,16 +451,12 @@ async def today(u,c,edit=False,page_offset=0):
    nav=[]
    if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:today:{max(0,off-6)}"))
    if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:today:{off+6}"))
-   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:today:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   blocks=schedule_rich_blocks(day,"今日",off,part,len(cards))
    if edit:
-    old_body=u.message.text or ""
-    if body!=old_body:
-     await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
-     changed=True
-    else:
-     changed=False
+    changed=await rich_edit_schedule(u.message,blocks,markup,body)
    else:
-    await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+    await rich_reply_schedule(u.message,blocks,markup,body)
   return ("updated" if changed else "unchanged") if edit else True
  except Exception:
   log.exception("today schedule failed")
@@ -519,16 +576,12 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    nav=[]
    if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:tomorrow:{max(0,off-6)}"))
    if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:tomorrow:{off+6}"))
-   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:tomorrow:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   blocks=schedule_rich_blocks(day,label,off,part,len(cards))
    if edit:
-    old_body=u.message.text or ""
-    if body!=old_body:
-     await u.message.edit_text(body,reply_markup=markup,disable_web_page_preview=True)
-     changed=True
-    else:
-     changed=False
+    changed=await rich_edit_schedule(u.message,blocks,markup,body)
    else:
-    await u.message.reply_text(body,reply_markup=markup,disable_web_page_preview=True)
+    await rich_reply_schedule(u.message,blocks,markup,body)
   return ("updated" if changed else "unchanged") if edit else True
  except Exception as e:
   log.warning("day schedule failed: %s",e)
