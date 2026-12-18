@@ -311,17 +311,22 @@ async def show_kline(q, market, side, period):
  ]
  from io import BytesIO
  photo=BytesIO(draw_kline_png(candles));photo.name="polymarket-kline.png"
+ # 先发送新图，再删除旧图；不能删除旧图后再 reply_photo 到已删除的消息。
+ sent=await q.get_bot().send_photo(
+  chat_id=q.message.chat_id,photo=photo,caption=caption,
+  reply_markup=InlineKeyboardMarkup(buttons)
+ )
  if getattr(q.message,"photo",None):
-  await q.message.delete()
- await q.message.reply_photo(photo=photo,caption=caption,reply_markup=InlineKeyboardMarkup(buttons))
+  try:await q.message.delete()
+  except Exception:log.warning("Old K-line image could not be deleted after replacement")
 
 async def kline_callback(u,c):
  q=u.callback_query
  try:
   parts=q.data.split(":")
   if len(parts)==2 and parts[1]=="close":
-   await q.message.delete()
    await q.answer("已关闭 K 线")
+   await q.message.delete()
    return
   if len(parts)!=4:raise RuntimeError("K线参数无效")
   _,key,side,period=parts
