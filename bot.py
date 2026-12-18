@@ -113,7 +113,7 @@ async def load():
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcome_prices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":bool(m.get("closed") or ev.get("closed")),"active":bool(m.get("active",ev.get("active",True)))}
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":bool(m.get("closed") or ev.get("closed")),"active":bool(m.get("active",ev.get("active",True)))}
    if market_is_ended(market):continue
    found[str(ids[0])]=market
  MARKETS=list(found.values())[:500];log.info("Loaded %d active Polymarket NBA winner markets",len(MARKETS))
@@ -197,18 +197,6 @@ async def opening_price(token):
   log.debug("Opening price unavailable: %s",e)
   OPEN_PRICE_CACHE[token]=None
   return None
-
-def market_prices(m):
- vals=arr(m.get("outcome_prices"))
- parsed=[]
- for value in vals[:2]:
-  try:
-   number=float(value)
-   parsed.append(number if 0<=number<=1 else None)
-  except (TypeError,ValueError):
-   parsed.append(None)
- while len(parsed)<2:parsed.append(None)
- return parsed[0],parsed[1]
 
 def display_width(s):
  import unicodedata
