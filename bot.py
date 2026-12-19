@@ -262,29 +262,24 @@ async def telegram_rich_call(method,payload):
  return data.get("result")
 
 def schedule_rich_blocks(day,label,offset,part,total):
- # Keep the existing table layout; make only the team name an in-cell callback button.
+ # Each game uses two table rows: team buttons above, independently centered odds below.
  day_kind="today" if label=="今日" else "tomorrow"
- def team_cell(line,market_id):
-  line=str(line).strip().replace("@","")
-  tokens=line.split()
-  if not tokens:return "—"
-  if len(tokens)==1:return tokens[0]
+ def split_team_price(line):
+  tokens=str(line).strip().replace("@","").split()
+  if not tokens:return "—","—"
+  if len(tokens)==1:return tokens[0],"—"
   price=tokens[-1]
-  team=" ".join(tokens[1:-1]).strip()
-  if not team:return f"{tokens[0]}\n{price}"
-  full_name=f"{tokens[0]} {team}"
-  if not market_id:return f"{full_name}\n{price}"
+  name=" ".join(tokens[:-1])
+  return name,price
+ def team_button(name,market_id):
+  if not market_id:return name
   callback=f"p:market:{market_id}:{day_kind}:{offset}"
-  if len(callback.encode("utf-8"))>64:return f"{full_name}\n{price}"
-  return [
-   {"type":"button","button":{"text":full_name,"callback_data":callback,"style":"link"}},
-   "\n",
-   {"type":"bold","text":price}
-  ]
+  if len(callback.encode("utf-8"))>64:return name
+  return {"type":"button","button":{"text":name,"callback_data":callback,"style":"link"}}
  rows=[[
-  {"text":"时间","is_header":True,"align":"center"},
-  {"text":"客","is_header":True,"align":"center"},
-  {"text":"主","is_header":True,"align":"center"}
+  {"text":"时间","is_header":True,"align":"center","valign":"middle"},
+  {"text":"客","is_header":True,"align":"center","valign":"middle"},
+  {"text":"主","is_header":True,"align":"center","valign":"middle"}
  ]]
  for item in part:
   raw=item[0] if isinstance(item,tuple) else item
@@ -294,14 +289,19 @@ def schedule_rich_blocks(day,label,offset,part,total):
   pieces=[x.strip() for x in head.split("·")]
   game_time=pieces[0] if pieces else ""
   state=pieces[1] if len(pieces)>1 else ""
-  state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip() or "—"
-  time_cell=f"{game_time}\n{state}"
-  away=team_cell(lines[1],market_id) if len(lines)>1 else "—"
-  home=team_cell(lines[2],market_id) if len(lines)>2 else "—"
+  state=re.sub(r"^[^\\u4e00-\\u9fffA-Za-z]+","",state).strip() or "—"
+  time_cell=f"{game_time}\\n{state}"
+  away_name,away_price=split_team_price(lines[1]) if len(lines)>1 else ("—","—")
+  home_name,home_price=split_team_price(lines[2]) if len(lines)>2 else ("—","—")
   rows.append([
-   {"text":time_cell,"align":"center"},
-   {"text":away,"align":"center"},
-   {"text":home,"align":"center"}
+   {"text":time_cell,"align":"center","valign":"middle","rowspan":2},
+   {"text":team_button(away_name,market_id),"align":"center","valign":"middle"},
+   {"text":team_button(home_name,market_id),"align":"center","valign":"middle"}
+  ])
+  rows.append([
+   {"text":"","align":"center","valign":"middle"},
+   {"text":[{"type":"bold","text":away_price}],"align":"center","valign":"middle"},
+   {"text":[{"type":"bold","text":home_price}],"align":"center","valign":"middle"}
   ])
  page=f"{offset//6+1}/{(total+5)//6}页"
  date_text=f"📅 {day.isoformat()} · 北京时间　{page}"
