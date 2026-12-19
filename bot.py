@@ -364,7 +364,7 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"paragraph","text":[{"type":"bold","text":state},"\n"+top]},
   {"type":"divider"},
   {"type":"table","is_compact":True,"is_bordered":True,"cells":cells},
-  {"type":"paragraph","text":[{"type":"bold","text":ratio_text},"\n"+odds_bar(pa,pb)]},
+  {"type":"paragraph","text":[{"type":"bold","text":ratio_text}]},
   {"type":"divider"},
   {"type":"paragraph","text":volume_text},
   {"type":"paragraph","text":[{"type":"url","text":"↗ 打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
@@ -398,7 +398,7 @@ def detail_fallback(m,prices):
          "━━━━━━━━━━━━━━━━━━\n"
          f"{aa} {cn(a)}\n**{fmt(pa)}**\n"
          f"{ab} {cn(b)}\n**{fmt(pb)}**\n"
-         f"{ratio_text}\n{odds_bar(pa,pb)}\n"
+         f"{ratio_text}\n"
          "━━━━━━━━━━━━━━━━━━\n"
          f"📊 24小时成交量  $"+f"{m['vol']:,.0f}"+"\n"
          f"💧 流动性  $"+f"{m['liq']:,.0f}"+"\n"
