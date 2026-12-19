@@ -278,7 +278,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   if len(callback.encode("utf-8"))>64:return f"{full_name}\n{price}"
   return [
    {"type":"button","button":{"text":full_name,"callback_data":callback,"style":"link"}},
-   f"\n{price}"
+   "\n",
+   {"type":"bold","text":price}
   ]
  rows=[[
   {"text":"时间","is_header":True,"align":"center"},
