@@ -303,7 +303,7 @@ def schedule_rich_blocks(day,label,offset,part,total):
 
 async def rich_reply_schedule(message,blocks,markup,fallback_text):
  try:
-  payload={"chat_id":message.chat_id,"rich_message":{"blocks":blocks},"reply_markup":markup.to_dict()}
+  payload={"chat_id":message.chat_id,"rich_message":{"blocks":blocks}}
   return await telegram_rich_call("sendRichMessage",payload)
  except Exception as e:
   log.warning("Rich Message send unavailable; using standard Telegram message: %s",e)
