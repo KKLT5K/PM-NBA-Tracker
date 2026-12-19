@@ -487,7 +487,7 @@ async def panel_action(u,c):
     return
    if len(parts)==5 and parts[1]=="refresh":
     market_key=parts[2];return_day=parts[3];return_offset=int(parts[4])
-    if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
+    if return_day not in ("today","tomorrow","search"):raise ValueError("invalid return page")
     market=next((x for x in MARKETS if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
     if not market:
      await load()
