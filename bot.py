@@ -289,8 +289,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   pieces=[x.strip() for x in head.split("·")]
   game_time=pieces[0] if pieces else ""
   state=pieces[1] if len(pieces)>1 else ""
-  state=re.sub(r"^[^\\u4e00-\\u9fffA-Za-z]+","",state).strip() or "—"
-  time_cell=f"{game_time}\\n{state}"
+  state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip() or "—"
+  time_cell=f"{game_time}\n{state}"
   away_name,away_price=split_team_price(lines[1]) if len(lines)>1 else ("—","—")
   home_name,home_price=split_team_price(lines[2]) if len(lines)>2 else ("—","—")
   rows.append([
