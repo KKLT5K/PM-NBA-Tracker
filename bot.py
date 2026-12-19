@@ -543,6 +543,8 @@ async def panel_action(u,c):
     result=await today(fake,c,edit=True,page_offset=page_offset)
    if result is False:
     await q.answer("⚠️ 刷新失败：未能完整获取最新 CLOB 盘口")
+   elif result == "partial":
+    await q.answer("⚠️ 盘口已刷新，但部分比赛暂无有效赔率")
    elif result == "unchanged":
     await q.answer("🎉 已获取最新 PM 盘口，赔率无变化")
    else:
@@ -609,7 +611,7 @@ async def today(u,c,edit=False,page_offset=0):
    if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:
     market_by_pair[pair]=m
   ordered=sorted(games.values(),key=lambda e:e["dt"])
-  cards=[]
+  cards=[];has_missing_odds=False
   for i,e in enumerate(ordered,1):
    home=e["home"];away=e["away"];status=e.get("status","")
    if status=="finished":
@@ -631,6 +633,7 @@ async def today(u,c,edit=False,page_offset=0):
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await safe_display_prices(m)
+     if pa is None or pb is None:has_missing_odds=True
      price_map={team_key(a):pa,team_key(b):pb}
      line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
      cards.append((f"{time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
@@ -641,6 +644,7 @@ async def today(u,c,edit=False,page_offset=0):
     m=market_by_pair.get(frozenset((away,home)))
     if m:
      a,b=team_names(m);pa,pb=await safe_display_prices(m)
+     if pa is None or pb is None:has_missing_odds=True
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
      cards.append((f"{time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
@@ -663,6 +667,7 @@ async def today(u,c,edit=False,page_offset=0):
     changed=await rich_edit_schedule(u.message,blocks,markup,body)
    else:
     await rich_reply_schedule(u.message,blocks,markup,body)
+  if edit and has_missing_odds:return "partial"
   return ("updated" if changed else "unchanged") if edit else True
  except Exception:
   log.exception("today schedule failed")
