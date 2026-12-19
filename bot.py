@@ -355,8 +355,8 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"paragraph","text":volume_text},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
   {"type":"buttons","buttons":[
-   {"text":"🔄 刷新赔率","callback_data":refresh_data,"style":"primary"},
-   {"text":"↩️ 返回首页" if return_day=="search" else "↩️ 返回赛程","callback_data":("p:home" if return_day=="search" else back_data)}
+   {"text":"刷新","callback_data":refresh_data,"style":"primary"},
+   {"text":"返回","callback_data":("p:home" if return_day=="search" else back_data)}
   ]}
  ]
 
@@ -381,9 +381,9 @@ def detail_fallback(m,prices):
 
 def detail_fallback_markup(m,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
- back_label="↩️ 返回首页" if return_day=="search" else "↩️ 返回赛程"
+ back_label="返回"
  return InlineKeyboardMarkup([[
-  InlineKeyboardButton("🔄 刷新赔率",callback_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"),
+  InlineKeyboardButton("刷新",callback_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"),
   InlineKeyboardButton(back_label,callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
  ]])
 
