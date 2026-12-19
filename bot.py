@@ -343,8 +343,8 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
  cells=[
-  [{"text":f"{animal_a} {cn(a)}","align":"left"},{"text":[{"type":"bold","text":fmt(pa)}],"align":"left"}],
-  [{"text":f"{animal_b} {cn(b)}","align":"left"},{"text":[{"type":"bold","text":fmt(pb)}],"align":"left"}]
+  [{"text":f"{animal_a} {cn(a)}","align":"left"},{"text":[{"type":"bold","text":fmt(pa)}],"align":"right"}],
+  [{"text":f"{animal_b} {cn(b)}","align":"left"},{"text":[{"type":"bold","text":fmt(pb)}],"align":"right"}]
  ]
  volume_text="24小时成交量  $" + f"{m['vol']:,.0f}" + "\n流动性  $" + f"{m['liq']:,.0f}"
  return [
@@ -354,9 +354,9 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"divider"},
   {"type":"paragraph","text":volume_text},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
-  {"type":"buttons","align":"center","buttons":[
-   {"text":"　刷新　","callback_data":refresh_data,"style":"primary"},
-   {"text":"　返回　","callback_data":("p:home" if return_day=="search" else back_data)}
+  {"type":"buttons","align":"left","buttons":[
+   {"text":"刷新","callback_data":refresh_data,"style":"primary"},
+   {"text":"返回","callback_data":("p:home" if return_day=="search" else back_data)}
   ]}
  ]
 
