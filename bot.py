@@ -309,6 +309,17 @@ async def rich_reply_schedule(message,blocks,markup,fallback_text):
   log.warning("Rich Message send unavailable; using standard Telegram message: %s",e)
   return await message.reply_text(fallback_text,reply_markup=markup,disable_web_page_preview=True)
 
+async def rich_reply_detail(message,m,prices,return_day,return_offset=0):
+ blocks=detail_rich_blocks(m,prices,return_day,return_offset)
+ markup=detail_fallback_markup(m,return_day,return_offset)
+ fallback=detail_fallback(m,prices)
+ try:
+  payload={"chat_id":message.chat_id,"rich_message":{"blocks":blocks},"reply_markup":markup.to_dict()}
+  return await telegram_rich_call("sendRichMessage",payload)
+ except Exception as e:
+  log.warning("Rich detail send unavailable; using standard Telegram message: %s",e)
+  return await message.reply_text(fallback,reply_markup=markup,disable_web_page_preview=True)
+
 
 
 def detail_rich_blocks(m,prices,return_day,return_offset):
@@ -831,7 +842,14 @@ async def search(u,c):
   except Exception:
    return (4,0,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
  hits.sort(key=market_rank)
- msg,kb=await render(hits[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+ market=hits[0]
+ prices=await require_live_prices(market)
+ try:
+  start=datetime.fromisoformat(str(market.get("start_at") or "").replace("Z","+00:00"))
+  if start.tzinfo is None:start=start.replace(tzinfo=timezone.utc)
+  return_day="tomorrow" if start.astimezone(tz).date()==today_date+timedelta(days=1) else "today"
+ except Exception:return_day="today"
+ await rich_reply_detail(u.message,market,prices,return_day,0)
 async def refresh(u,c):
  q=u.callback_query
  old=q.message.text or ""
