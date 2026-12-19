@@ -76,10 +76,10 @@ async def schedule_source(day,allow_market_fallback=True):
   if dt.date()!=day:continue
   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
+  # 开赛时间已过不等于比赛结束；只有 Polymarket 明确 closed 才标记结束。
   if m.get("closed"):status="finished"
   elif now<dt:status=""
-  elif now<=dt+timedelta(hours=4):status="inprogress"
-  else:status="finished"
+  else:status="inprogress"
   events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None}
  if events:log.info("Loaded %d Polymarket NBA markets for Beijing date %s",len(events),day)
  else:log.info("No Polymarket NBA markets for Beijing date %s",day)
@@ -177,6 +177,13 @@ async def require_live_prices(m):
  if pa is None or pb is None:
   raise RuntimeError("Polymarket returned an inconsistent or unavailable binary price pair")
  return pa,pb
+
+async def safe_display_prices(m):
+ try:
+  return await polymarket_display_prices(m)
+ except Exception as e:
+  log.warning("Skipping unavailable odds for one game market=%s: %s",m.get("id"),e)
+  return None,None
 
 
 async def require_live_price(t):
@@ -579,6 +586,8 @@ async def today(u,c,edit=False,page_offset=0):
   cards=[]
   for i,e in enumerate(ordered,1):
    home=e["home"];away=e["away"];status=e.get("status","")
+   if status=="finished":
+    continue
    hs=e.get("home_score");aws=e.get("away_score")
    time=e["dt"].strftime("%H:%M")
    away_name=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
@@ -595,7 +604,7 @@ async def today(u,c,edit=False,page_offset=0):
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else polymarket_display_prices(m))
+     a,b=team_names(m);pa,pb=await safe_display_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
      line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
      cards.append((f"{time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
@@ -605,7 +614,7 @@ async def today(u,c,edit=False,page_offset=0):
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else polymarket_display_prices(m))
+     a,b=team_names(m);pa,pb=await safe_display_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
      cards.append((f"{time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
