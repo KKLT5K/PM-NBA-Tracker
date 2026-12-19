@@ -343,8 +343,8 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
  cells=[
-  [{"text":f"{animal_a} {cn(a)}"},{"text":[{"type":"bold","text":fmt(pa)}],"align":"left"}],
-  [{"text":f"{animal_b} {cn(b)}"},{"text":[{"type":"bold","text":fmt(pb)}],"align":"left"}]
+  [{"text":f"{animal_a} {cn(a)}","align":"left"},{"text":[{"type":"bold","text":fmt(pa)}],"align":"left"},{"text":"","align":"left"}],
+  [{"text":f"{animal_b} {cn(b)}","align":"left"},{"text":[{"type":"bold","text":fmt(pb)}],"align":"left"},{"text":"","align":"left"}]
  ]
  volume_text="24小时成交量  $" + f"{m['vol']:,.0f}" + "\n流动性  $" + f"{m['liq']:,.0f}"
  return [
