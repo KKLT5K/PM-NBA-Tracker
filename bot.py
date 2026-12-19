@@ -125,17 +125,32 @@ async def polymarket_display_price(token):
  try:
   book=await get(C+"/book",{"token_id":token})
   fetched_at=datetime.now(timezone.utc)
+  # Ignore malformed/empty CLOB levels instead of letting one bad row abort the whole schedule.
   bids=book.get("bids") or [];asks=book.get("asks") or []
-  if not bids or not asks:
-   raise RuntimeError("CLOB order book is missing bids or asks")
-  bid=max(float(x["price"]) for x in bids if x.get("price") is not None)
-  ask=min(float(x["price"]) for x in asks if x.get("price") is not None)
-  if not (0<=bid<=1 and 0<=ask<=1) or bid>ask:
+  def valid_prices(levels):
+   values=[]
+   for level in levels:
+    try:
+     raw=level.get("price") if isinstance(level,dict) else None
+     if raw is None or str(raw).strip()=="":continue
+     value=float(raw)
+     if 0<=value<=1:values.append(value)
+    except (TypeError,ValueError,AttributeError):
+     continue
+   return values
+  bid_levels=valid_prices(bids);ask_levels=valid_prices(asks)
+  if not bid_levels or not ask_levels:
+   raise RuntimeError("CLOB order book has no valid bid/ask levels")
+  bid=max(bid_levels);ask=min(ask_levels)
+  if bid>ask:
    raise RuntimeError("CLOB best bid/ask is invalid")
   raw_last=book.get("last_trade_price")
-  last=float(raw_last) if raw_last is not None else None
+  try:
+   last=float(raw_last) if raw_last is not None and str(raw_last).strip()!="" else None
+  except (TypeError,ValueError):
+   last=None
   if last is not None and not 0<=last<=1:
-   raise RuntimeError("CLOB last trade price is invalid")
+   last=None
   spread=ask-bid
   if spread>0.10:
    if last is None:
@@ -717,10 +732,16 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
   sem=asyncio.Semaphore(6)
   async def get_prices(m):
-   if not m:return (None,None,None,None)
+   if not m:return (None,None)
    async with sem:
-    return await (require_live_prices(m) if edit else polymarket_display_prices(m))
-  vals=await asyncio.gather(*(get_prices(g["m"]) for g in games))
+    try:
+     # A single unavailable market must never cancel the remaining schedule rows.
+     return await polymarket_display_prices(m)
+    except Exception:
+     log.exception("Skipping invalid CLOB quote for one schedule market id=%s",m.get("id"))
+     return (None,None)
+  vals=await asyncio.gather(*(get_prices(g["m"]) for g in games),return_exceptions=True)
+  vals=[(None,None) if isinstance(v,BaseException) else v for v in vals]
   cards=[]
   for i,(g,pv) in enumerate(zip(games,vals),1):
    e=g["event"];m=g["m"];home=e["home"];away=e["away"]
