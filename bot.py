@@ -125,28 +125,41 @@ async def polymarket_display_price(token):
  try:
   book=await get(C+"/book",{"token_id":token})
   fetched_at=datetime.now(timezone.utc)
-  bids=book.get("bids") or [];asks=book.get("asks") or []
-  if not bids or not asks:
-   raise RuntimeError("CLOB order book is missing bids or asks")
-  bid=max(float(x["price"]) for x in bids if x.get("price") is not None)
-  ask=min(float(x["price"]) for x in asks if x.get("price") is not None)
-  if not (0<=bid<=1 and 0<=ask<=1) or bid>ask:
-   raise RuntimeError("CLOB best bid/ask is invalid")
+  bids=[x for x in (book.get("bids") or []) if x.get("price") is not None and float(x.get("size") or 0)>0]
+  asks=[x for x in (book.get("asks") or []) if x.get("price") is not None and float(x.get("size") or 0)>0]
   raw_last=book.get("last_trade_price")
   last=float(raw_last) if raw_last is not None else None
   if last is not None and not 0<=last<=1:
    raise RuntimeError("CLOB last trade price is invalid")
-  spread=ask-bid
-  if spread>0.10:
-   if last is None:
-    raise RuntimeError("CLOB spread exceeds 10c and no last trade is available")
+  bid=max((float(x["price"]) for x in bids),default=None)
+  ask=min((float(x["price"]) for x in asks),default=None)
+  if bid is not None and not 0<=bid<=1:
+   raise RuntimeError("CLOB best bid is invalid")
+  if ask is not None and not 0<=ask<=1:
+   raise RuntimeError("CLOB best ask is invalid")
+  if bid is not None and ask is not None:
+   if bid>ask:
+    raise RuntimeError("CLOB best bid/ask is crossed")
+   spread=ask-bid
+   if spread>0.10:
+    if last is None:
+     raise RuntimeError("CLOB spread exceeds 10c and no last trade is available")
+    value=last
+    quote_mode="last_trade_wide_spread"
+   else:
+    value=(bid+ask)/2
+    quote_mode="orderbook_midpoint"
+  elif last is not None:
+   # Polymarket's book can remain addressable while one or both sides have no resting orders.
+   # Preserve the actual CLOB last trade rather than discarding it solely because the book is one-sided.
    value=last
+   quote_mode="last_trade_empty_or_one_sided_book"
   else:
-   value=(bid+ask)/2
-  meta={"source":"Polymarket CLOB /book","fetched_at":fetched_at.isoformat(timespec="seconds"),"bid":bid,"ask":ask,"last_trade":last,"display_price":value}
+   raise RuntimeError("CLOB order book has no two-sided quote and no last trade")
+  meta={"source":"Polymarket CLOB /book","quote_mode":quote_mode,"fetched_at":fetched_at.isoformat(timespec="seconds"),"bid":bid,"ask":ask,"last_trade":last,"display_price":value}
   LIVE_PRICE_META[token]=meta
-  log.info("CLOB quote source=%s fetched_at=%s token=%s bid=%.4f ask=%.4f last=%s display=%.4f",
-   meta["source"],meta["fetched_at"],str(token)[:12],bid,ask,last,value)
+  log.info("CLOB quote source=%s mode=%s fetched_at=%s token=%s bid=%s ask=%s last=%s display=%.4f",
+   meta["source"],meta["quote_mode"],meta["fetched_at"],str(token)[:12],bid,ask,last,value)
   return value
  except Exception as e:
   LIVE_PRICE_META.pop(token,None)
