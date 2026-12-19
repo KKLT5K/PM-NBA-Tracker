@@ -354,9 +354,9 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"divider"},
   {"type":"paragraph","text":volume_text},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
-  {"type":"buttons","buttons":[
-   {"text":"刷新","callback_data":refresh_data,"style":"primary"},
-   {"text":"返回","callback_data":("p:home" if return_day=="search" else back_data)}
+  {"type":"buttons","align":"center","buttons":[
+   {"text":"刷新","callback_data":refresh_data,"style":"link"},
+   {"text":"返回","callback_data":("p:home" if return_day=="search" else back_data),"style":"link"}
   ]}
  ]
 
