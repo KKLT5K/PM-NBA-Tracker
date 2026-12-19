@@ -295,13 +295,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   home_name,home_price=split_team_price(lines[2]) if len(lines)>2 else ("—","—")
   rows.append([
    {"text":time_cell,"align":"center","valign":"middle"},
-   {"text":team_button(away_name,market_id),"align":"center","valign":"middle"},
-   {"text":team_button(home_name,market_id),"align":"center","valign":"middle"}
-  ])
-  rows.append([
-   {"text":"","align":"center","valign":"middle"},
-   {"text":[{"type":"bold","text":away_price}],"align":"center","valign":"middle"},
-   {"text":[{"type":"bold","text":home_price}],"align":"center","valign":"middle"}
+   {"text":[team_button(away_name,market_id),"\\n",{"type":"bold","text":away_price}],"align":"center","valign":"middle"},
+   {"text":[team_button(home_name,market_id),"\\n",{"type":"bold","text":home_price}],"align":"center","valign":"middle"}
   ])
  page=f"{offset//6+1}/{(total+5)//6}页"
  date_text=f"📅 {day.isoformat()} · 北京时间　{page}"
