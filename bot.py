@@ -356,7 +356,7 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
   {"type":"buttons","buttons":[
    {"text":"🔄 刷新赔率","callback_data":refresh_data,"style":"primary"},
-   {"text":"↩️ 返回赛程","callback_data":back_data}
+   {"text":"↩️ 返回首页" if return_day=="search" else "↩️ 返回赛程","callback_data":("p:home" if return_day=="search" else back_data)}
   ]}
  ]
 
@@ -468,6 +468,15 @@ async def panel_action(u,c):
   try:
    if len(parts)==4 and parts[1]=="back":
     return_day=parts[2];return_offset=int(parts[3])
+    if return_day=="search":
+     text="🏀 PM NBA 赔率终端\\n\\n📅 北京时间\\n🟢 机器人运行正常\\n🔗 数据来源：Polymarket\\n\\n选择功能，或直接发送球队名称查询。"
+     keyboard=InlineKeyboardMarkup([
+      [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
+      [InlineKeyboardButton("🔎 球队查询",callback_data="p:search"),InlineKeyboardButton("🔄 刷新赔率",callback_data="p:refresh")],
+     ])
+     await q.message.edit_text(text,reply_markup=keyboard)
+     await q.answer("已返回首页")
+     return
     if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
     class PanelUpdate: pass
     fake=PanelUpdate();fake.message=q.message
@@ -868,7 +877,22 @@ async def search(u,c):
   except Exception:
    return (4,0,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
  hits.sort(key=market_rank)
- msg,kb=await render(hits[0]);await u.message.reply_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+ market=hits[0]
+ prices=await require_live_prices(market)
+ blocks=detail_rich_blocks(market,prices,"search",0)
+ try:
+  await telegram_rich_call("sendRichMessage",{
+   "chat_id":u.message.chat_id,
+   "rich_message":{"blocks":blocks},
+   "reply_markup":{"inline_keyboard":[]}
+  })
+ except Exception as e:
+  log.warning("Rich team-search detail unavailable; using standard fallback: %s",e)
+  await u.message.reply_text(
+   detail_fallback(market,prices),
+   reply_markup=detail_fallback_markup(market,"search",0),
+   disable_web_page_preview=True
+  )
 async def refresh(u,c):
  q=u.callback_query
  old=q.message.text or ""
