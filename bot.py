@@ -149,17 +149,22 @@ async def polymarket_display_price(token):
    else:
     value=(bid+ask)/2
     quote_mode="orderbook_midpoint"
+  elif bid is not None:
+   # Use the actual one-sided executable quote, not a stale last trade.
+   value=bid
+   quote_mode="best_bid_one_sided_book"
+  elif ask is not None:
+   value=ask
+   quote_mode="best_ask_one_sided_book"
   elif last is not None:
-   # Polymarket's book can remain addressable while one or both sides have no resting orders.
-   # Preserve the actual CLOB last trade rather than discarding it solely because the book is one-sided.
    value=last
-   quote_mode="last_trade_empty_or_one_sided_book"
+   quote_mode="last_trade_empty_book"
   else:
-   raise RuntimeError("CLOB order book has no two-sided quote and no last trade")
+   raise RuntimeError("CLOB order book is empty and has no last trade")
   meta={"source":"Polymarket CLOB /book","quote_mode":quote_mode,"fetched_at":fetched_at.isoformat(timespec="seconds"),"bid":bid,"ask":ask,"last_trade":last,"display_price":value}
   LIVE_PRICE_META[token]=meta
-  log.info("CLOB quote source=%s mode=%s fetched_at=%s token=%s bid=%s ask=%s last=%s display=%.4f",
-   meta["source"],meta["quote_mode"],meta["fetched_at"],str(token)[:12],bid,ask,last,value)
+  log.info("CLOB quote source=%s mode=%s fetched_at=%s token_tail=%s bid=%s ask=%s last=%s display=%.4f",
+   meta["source"],meta["quote_mode"],meta["fetched_at"],str(token)[-12:],bid,ask,last,value)
   return value
  except Exception as e:
   LIVE_PRICE_META.pop(token,None)
@@ -172,10 +177,18 @@ async def price(t):
  return await polymarket_display_price(t)
 
 async def polymarket_display_prices(m):
- """Both outcome prices must come from valid, freshly fetched CLOB books."""
+ """Fetch both distinct Polymarket outcome tokens and validate the binary pair."""
+ yes_token=str(m.get("yes") or "")
+ no_token=str(m.get("no") or "")
+ if not yes_token or not no_token or yes_token==no_token:
+  log.error("Invalid binary token mapping market=%s yes=%s no=%s outcomes=%s",
+   m.get("id"),yes_token,no_token,m.get("outcomes"))
+  return None,None
+ log.info("CLOB binary mapping market=%s outcomes=%s yes_token=%s no_token=%s",
+  m.get("id"),m.get("outcomes"),yes_token,no_token)
  pa,pb=await asyncio.gather(
-  polymarket_display_price(m.get("yes")),
-  polymarket_display_price(m.get("no"))
+  polymarket_display_price(yes_token),
+  polymarket_display_price(no_token)
  )
  if pa is None or pb is None:
   log.error("CLOB binary quote incomplete market=%s prices=(%s,%s)",m.get("id"),pa,pb)
