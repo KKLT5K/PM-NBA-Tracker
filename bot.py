@@ -272,13 +272,7 @@ def schedule_rich_blocks(day,label,offset,part,total):
   team=" ".join(tokens[1:-1]).strip()
   if not team:return f"{tokens[0]}\n{price}"
   full_name=f"{tokens[0]} {team}"
-  if not market_id:return f"{full_name}\n{price}"
-  callback=f"p:market:{market_id}:{day_kind}:{offset}"
-  if len(callback.encode("utf-8"))>64:return f"{full_name}\n{price}"
-  return [
-   {"type":"button","button":{"text":full_name,"callback_data":callback,"style":"link"}},
-   f"\n{price}"
-  ]
+  return f"{full_name}\n{price}"
  rows=[[
   {"text":"时间","is_header":True,"align":"center"},
   {"text":"客","is_header":True,"align":"center"},
@@ -508,9 +502,11 @@ async def panel_action(u,c):
     await load()
     market=next((m for m in MARKETS if str(m.get("id") or "")==market_id),None)
    if not market:raise RuntimeError("selected Polymarket market no longer exists")
+   a,b=team_names(market)
+   log.info("SCHEDULE_CLICK market_id=%s outcomes=%s resolved=%s vs %s day=%s offset=%s",
+    market_id,market.get("outcomes"),cn(a),cn(b),return_day,return_offset)
    prices=await require_live_prices(market)
    await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
-   a,b=team_names(market)
    await q.answer(f"已打开 {cn(a)} vs {cn(b)}")
   except Exception:
    log.exception("schedule market callback failed market_id=%s",market_id)
@@ -820,7 +816,20 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    nav=[]
    if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:tomorrow:{max(0,off-6)}"))
    if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:tomorrow:{off+6}"))
-   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:tomorrow:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   game_buttons=[]
+   for card in part:
+    mid=card[1] if isinstance(card,tuple) else None
+    if not mid:continue
+    raw_lines=[x.strip() for x in str(card[0]).splitlines() if x.strip()]
+    if len(raw_lines)<3:continue
+    names=[]
+    for raw_team in raw_lines[1:3]:
+     words=raw_team.replace("@","").split()
+     names.append(" ".join(words[:-1]) if len(words)>1 else raw_team)
+    callback=f"p:market:{mid}:tomorrow:{off}"
+    if len(callback.encode("utf-8"))<=64:
+     game_buttons.append([InlineKeyboardButton(names[0],callback_data=callback),InlineKeyboardButton(names[1],callback_data=callback)])
+   markup=InlineKeyboardMarkup(([nav] if nav else [])+game_buttons+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:tomorrow:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
    blocks=schedule_rich_blocks(day,label,off,part,len(cards))
    if edit:
     changed=await rich_edit_schedule(u.message,blocks,markup,body)
