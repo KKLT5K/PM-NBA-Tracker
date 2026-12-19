@@ -381,9 +381,10 @@ def detail_fallback(m,prices):
 
 def detail_fallback_markup(m,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
+ back_label="↩️ 返回首页" if return_day=="search" else "↩️ 返回赛程"
  return InlineKeyboardMarkup([[
   InlineKeyboardButton("🔄 刷新赔率",callback_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"),
-  InlineKeyboardButton("↩️ 返回赛程",callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
+  InlineKeyboardButton(back_label,callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
  ]])
 
 async def rich_edit_detail(message,m,prices,return_day,return_offset):
