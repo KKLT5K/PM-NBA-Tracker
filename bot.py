@@ -263,7 +263,7 @@ async def telegram_rich_call(method,payload):
 def schedule_rich_blocks(day,label,offset,part,total):
  # Keep the existing table layout; make only the team name an in-cell callback button.
  day_kind="today" if label=="今日" else "tomorrow"
- def team_cell(line):
+ def team_cell(line,market_id):
   line=str(line).strip().replace("@","")
   tokens=line.split()
   if not tokens:return "—"
@@ -272,9 +272,11 @@ def schedule_rich_blocks(day,label,offset,part,total):
   team=" ".join(tokens[1:-1]).strip()
   if not team:return f"{tokens[0]}\n{price}"
   full_name=f"{tokens[0]} {team}"
-  key=team_key(team)
+  if not market_id:return f"{full_name}\n{price}"
+  callback=f"p:market:{market_id}:{day_kind}:{offset}"
+  if len(callback.encode("utf-8"))>64:return f"{full_name}\n{price}"
   return [
-   {"type":"button","button":{"text":full_name,"callback_data":f"p:team:{key}:{day_kind}:{offset}","style":"link"}},
+   {"type":"button","button":{"text":full_name,"callback_data":callback,"style":"link"}},
    f"\n{price}"
   ]
  rows=[[
@@ -284,6 +286,7 @@ def schedule_rich_blocks(day,label,offset,part,total):
  ]]
  for item in part:
   raw=item[0] if isinstance(item,tuple) else item
+  market_id=item[1] if isinstance(item,tuple) and len(item)>1 else None
   lines=[line.strip() for line in str(raw).splitlines() if line.strip()]
   head=lines[0] if lines else ""
   pieces=[x.strip() for x in head.split("·")]
@@ -291,8 +294,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   state=pieces[1] if len(pieces)>1 else ""
   state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip() or "—"
   time_cell=f"{game_time}\n{state}"
-  away=team_cell(lines[1]) if len(lines)>1 else "—"
-  home=team_cell(lines[2]) if len(lines)>2 else "—"
+  away=team_cell(lines[1],market_id) if len(lines)>1 else "—"
+  home=team_cell(lines[2],market_id) if len(lines)>2 else "—"
   rows.append([
    {"text":time_cell,"align":"center"},
    {"text":away,"align":"center"},
@@ -491,6 +494,27 @@ async def panel_action(u,c):
   except Exception:
    log.exception("rich detail action failed")
    await q.answer("⚠️ 操作失败，请稍后重试",show_alert=True)
+  return
+ if action.startswith("market:"):
+  parts=action.split(":")
+  if len(parts)!=4:
+   await q.answer("比赛市场参数无效",show_alert=True);return
+  _,market_id,return_day,return_offset=parts
+  if return_day not in ("today","tomorrow"):
+   await q.answer("返回赛程参数无效",show_alert=True);return
+  try:
+   market=next((m for m in MARKETS if str(m.get("id") or "")==market_id),None)
+   if not market:
+    await load()
+    market=next((m for m in MARKETS if str(m.get("id") or "")==market_id),None)
+   if not market:raise RuntimeError("selected Polymarket market no longer exists")
+   prices=await require_live_prices(market)
+   await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
+   a,b=team_names(market)
+   await q.answer(f"已打开 {cn(a)} vs {cn(b)}")
+  except Exception:
+   log.exception("schedule market callback failed market_id=%s",market_id)
+   await q.answer("⚠️ 该场市场暂时无法打开，请刷新赛程",show_alert=True)
   return
  if action.startswith("team:"):
   parts=action.split(":")
@@ -747,6 +771,13 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    return False
   market_by_pair={}
   for m in MARKETS:
+   raw=m.get("start_at") or ""
+   if not raw:continue
+   try:
+    md=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+    if md.tzinfo is None:md=md.replace(tzinfo=timezone.utc)
+    if md.astimezone(tz).date()!=day:continue
+   except Exception:continue
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
    pair=frozenset((ka,kb))
    if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
@@ -779,11 +810,11 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    if status=="finished" or status in ("inprogress","live"):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
-   cards.append(f"{e['dt'].strftime('%H:%M')}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
+   cards.append((f"{e['dt'].strftime('%H:%M')}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}",str(m.get("id") or "") if m else None))
   page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
-   part=cards[off:off+6];body="\n──────────────\n".join(part)
+   part=cards[off:off+6];body="\n──────────────\n".join(x[0] if isinstance(x,tuple) else x for x in part)
    if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    nav=[]
