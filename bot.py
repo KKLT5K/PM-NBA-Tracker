@@ -469,7 +469,7 @@ async def panel_action(u,c):
    if len(parts)==4 and parts[1]=="back":
     return_day=parts[2];return_offset=int(parts[3])
     if return_day=="search":
-     text="🏀 PM NBA 赔率终端\\n\\n📅 北京时间\\n🟢 机器人运行正常\\n🔗 数据来源：Polymarket\\n\\n选择功能，或直接发送球队名称查询。"
+     text="🏀 PM NBA 赔率终端\n\n📅 北京时间\n🟢 机器人运行正常\n🔗 数据来源：Polymarket\n\n选择功能，或直接发送球队名称查询。"
      keyboard=InlineKeyboardMarkup([
       [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
       [InlineKeyboardButton("🔎 球队查询",callback_data="p:search"),InlineKeyboardButton("🔄 刷新赔率",callback_data="p:refresh")],
