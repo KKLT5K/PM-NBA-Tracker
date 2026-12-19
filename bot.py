@@ -638,6 +638,7 @@ async def today(u,c,edit=False,page_offset=0):
      line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
      cards.append((f"{time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
     else:
+     has_missing_odds=True
      line=team_row(away_name,'赔率暂不可用')+'\n'+team_row(home_name,'—')
      cards.append((f"{time}  ·  🔴 进行中\n{line}",None))
    else:
@@ -649,6 +650,7 @@ async def today(u,c,edit=False,page_offset=0):
      line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
      cards.append((f"{time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
     else:
+     has_missing_odds=True
      line=f"{away_name}  赔率暂不可用\n{home_name}"
      cards.append((f"{time}  ·  🕒 未开始\n{line}",None))
   page_offsets=[page_offset]
