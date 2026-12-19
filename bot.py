@@ -350,22 +350,27 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
+ total=(pa+pb) if pa is not None and pb is not None and pa+pb>0 else 1
+ pct_a=round(pa/total*100) if pa is not None else None
+ pct_b=round(pb/total*100) if pb is not None else None
  cells=[
-  [{"text":f"{animal_a} {cn(a)}","align":"left"},{"text":[{"type":"bold","text":fmt(pa)}],"align":"left"}],
-  [{"text":f"{animal_b} {cn(b)}","align":"left"},{"text":[{"type":"bold","text":fmt(pb)}],"align":"left"}]
+  [{"text":f"{animal_a} {cn(a)}","align":"left","valign":"middle"},{"text":[{"type":"bold","text":fmt(pa)}],"align":"right","valign":"middle"}],
+  [{"text":f"{animal_b} {cn(b)}","align":"left","valign":"middle"},{"text":[{"type":"bold","text":fmt(pb)}],"align":"right","valign":"middle"}]
  ]
- volume_text="24小时成交量  $" + f"{m['vol']:,.0f}" + "\n流动性  $" + f"{m['liq']:,.0f}"
+ volume_text="📊 24小时成交量  $"+f"{m['vol']:,.0f}"+"   ·   💧 流动性  $"+f"{m['liq']:,.0f}"
+ ratio_text=(f"🟦 {pct_a}%   对比   🟥 {pct_b}%" if pct_a is not None and pct_b is not None else "赔率比例暂不可用")
  return [
-  {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
+  {"type":"heading","text":"🏀 PM NBA · 单场详情","size":3},
+  {"type":"paragraph","text":[{"type":"bold","text":state},"\n"+top]},
   {"type":"divider"},
-  {"type":"table","is_compact":True,"cells":cells},
-  {"type":"paragraph","text":[{"type":"bold","text":odds_bar(pa,pb)}]},
+  {"type":"table","is_compact":True,"is_bordered":True,"cells":cells},
+  {"type":"paragraph","text":[{"type":"bold","text":ratio_text},"\n"+odds_bar(pa,pb)]},
   {"type":"divider"},
   {"type":"paragraph","text":volume_text},
-  {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
+  {"type":"paragraph","text":[{"type":"url","text":"↗ 打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
   {"type":"buttons","align":"center","buttons":[
-   {"text":"　　刷新　　","callback_data":refresh_data,"style":"primary"},
-   {"text":"　　返回　　","callback_data":("p:home" if return_day=="search" else back_data)}
+   {"text":"↻ 刷新赔率","callback_data":refresh_data,"style":"primary"},
+   {"text":"‹ 返回赛程","callback_data":("p:home" if return_day=="search" else back_data)}
   ]}
  ]
 
@@ -384,10 +389,20 @@ def detail_fallback(m,prices):
   top="比赛时间暂未公布";state="⚪ 状态待确认"
  if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
- return (f"{top}\n{state}\n\n{aa} {cn(a)}　{fmt(pa)}\n{ab} {cn(b)}　{fmt(pb)}"
-         f"\n{odds_bar(pa,pb)}"
-         "\n\n24小时成交量：$" + f"{m['vol']:,.0f}" + "\n流动性：$" + f"{m['liq']:,.0f}"
-         f"\n打开 Polymarket 大盘：https://polymarket.com/event/{m.get('slug','')}")
+ total=(pa+pb) if pa is not None and pb is not None and pa+pb>0 else 1
+ pct_a=round(pa/total*100) if pa is not None else None
+ pct_b=round(pb/total*100) if pb is not None else None
+ ratio_text=f"🟦 {pct_a}%   对比   🟥 {pct_b}%" if pct_a is not None and pct_b is not None else "赔率比例暂不可用"
+ return (f"🏀 PM NBA · 单场详情\n"
+         f"{state}\n{top}\n"
+         "━━━━━━━━━━━━━━━━━━\n"
+         f"{aa} {cn(a)}\n**{fmt(pa)}**\n"
+         f"{ab} {cn(b)}\n**{fmt(pb)}**\n"
+         f"{ratio_text}\n{odds_bar(pa,pb)}\n"
+         "━━━━━━━━━━━━━━━━━━\n"
+         f"📊 24小时成交量  $"+f"{m['vol']:,.0f}"+"\n"
+         f"💧 流动性  $"+f"{m['liq']:,.0f}"+"\n"
+         f"↗ https://polymarket.com/event/{m.get('slug','')}")
 
 def detail_fallback_markup(m,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
