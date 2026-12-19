@@ -294,7 +294,7 @@ def schedule_rich_blocks(day,label,offset,part,total):
   away_name,away_price=split_team_price(lines[1]) if len(lines)>1 else ("—","—")
   home_name,home_price=split_team_price(lines[2]) if len(lines)>2 else ("—","—")
   rows.append([
-   {"text":time_cell,"align":"center","valign":"middle","rowspan":2},
+   {"text":time_cell,"align":"center","valign":"middle"},
    {"text":team_button(away_name,market_id),"align":"center","valign":"middle"},
    {"text":team_button(home_name,market_id),"align":"center","valign":"middle"}
   ])
