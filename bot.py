@@ -318,6 +318,14 @@ async def rich_reply_schedule(message,blocks,markup,fallback_text):
 
 
 
+def odds_bar(pa,pb):
+ # A compact 20-segment visual split of the two live Polymarket prices.
+ if pa is None or pb is None or pa+pb<=0:
+  return "赔率比例暂不可用"
+ left=max(0,min(20,int(round(pa/(pa+pb)*20))))
+ return "🟦"*left+"🟥"*(20-left)
+
+
 def detail_rich_blocks(m,prices,return_day,return_offset):
  a,b=team_names(m)
  pa,pb=prices
@@ -351,6 +359,7 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
   {"type":"divider"},
   {"type":"table","is_compact":True,"cells":cells},
+  {"type":"paragraph","text":[{"type":"bold","text":odds_bar(pa,pb)}]},
   {"type":"divider"},
   {"type":"paragraph","text":volume_text},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
@@ -376,6 +385,7 @@ def detail_fallback(m,prices):
  if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
  return (f"{top}\n{state}\n\n{aa} {cn(a)}　{fmt(pa)}\n{ab} {cn(b)}　{fmt(pb)}"
+         f"\n{odds_bar(pa,pb)}"
          "\n\n24小时成交量：$" + f"{m['vol']:,.0f}" + "\n流动性：$" + f"{m['liq']:,.0f}"
          f"\n打开 Polymarket 大盘：https://polymarket.com/event/{m.get('slug','')}")
 
