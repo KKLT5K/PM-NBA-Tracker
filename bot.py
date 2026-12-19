@@ -25,9 +25,9 @@ def team_names(m):
   if len(p)==2:return p[0].strip(" :-"),p[1].strip(" :-")
  return "YES","NO"
 def cn(s):
- for k,v in CN.items():
-  if k in s.lower():return v
- return s
+ # Resolve the full team identity first. Substring matching makes "nets" match inside "hornets".
+ key=team_key(s)
+ return CN.get(key,s)
 def team_key(s):
  t=str(s).lower().replace(".","").replace("'","").strip()
  # 固定映射：先匹配中文队名，再匹配 NBA 三字母代码和英文全名。
