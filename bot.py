@@ -152,9 +152,20 @@ async def polymarket_display_price(token):
   if last is not None and not 0<=last<=1:
    last=None
   spread=ask-bid
+  if spread>0.10 and last is None:
+   # /book may omit last_trade_price; query the dedicated CLOB endpoint before giving up.
+   try:
+    trade=await get(C+"/last-trade-price",{"token_id":token})
+    raw_trade=trade.get("price") if isinstance(trade,dict) else None
+    candidate=float(raw_trade) if raw_trade is not None and str(raw_trade).strip()!="" else None
+    if candidate is not None and 0<=candidate<=1:
+     last=candidate
+     log.info("CLOB last trade recovered via /last-trade-price token=%s price=%.4f",str(token)[:12],last)
+   except Exception as trade_error:
+    log.warning("CLOB dedicated last-trade lookup failed token=%s: %s",str(token)[:12],trade_error)
   if spread>0.10:
    if last is None:
-    raise RuntimeError("CLOB spread exceeds 10c and no last trade is available")
+    raise RuntimeError("CLOB spread exceeds 10c and dedicated last-trade lookup returned no valid price")
    value=last
   else:
    value=(bid+ask)/2
