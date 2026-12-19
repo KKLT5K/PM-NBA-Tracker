@@ -723,6 +723,8 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    except Exception:continue
    if dt.date()!=day:continue
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
+   # Reject non-team markets (e.g. odd/even) before they can become schedule rows.
+   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
    if pair not in official:
     official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
   if not official:
@@ -732,6 +734,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   market_by_pair={}
   for m in MARKETS:
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
    pair=frozenset((ka,kb))
    if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
   games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
