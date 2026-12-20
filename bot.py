@@ -63,18 +63,18 @@ def market_is_ended(m):
  # Polymarket 明确关闭/下架的市场视为结束。
  return bool(m.get("closed")) or m.get("active") is False
 
-def schedule_game_is_finished(m,prices,now):
- # 先尊重 Polymarket 明确的结束状态；若市场仍标记 active，
- # 只有开赛至少 165 分钟且双方 CLOB 均无有效赔率时才判定结束。
- # 单纯盘口暂缺或比赛刚开赛，绝不据此删除比赛。
- if not m:return False
- if market_is_ended(m):return True
+def schedule_game_is_finished(m,prices,now,start_at=None):
+ # Polymarket 明确关闭时立即过滤；结算后 CLOB 双边空盘时，
+ # 使用赛程事件时间判断，不能依赖 m 是否成功匹配到市场。
+ if m and market_is_ended(m):return True
  if not prices or len(prices)<2:return False
  if prices[0] is not None or prices[1] is not None:return False
  try:
-  dt=datetime.fromisoformat(str(m.get("start_at") or "").replace("Z","+00:00"))
+  raw=start_at or (m.get("start_at") if m else "")
+  dt=datetime.fromisoformat(str(raw or "").replace("Z","+00:00"))
   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-  return now-dt.astimezone(now.tzinfo)>=timedelta(minutes=165)
+  elapsed=now-dt.astimezone(now.tzinfo)
+  return elapsed>=timedelta(minutes=165)
  except Exception:return False
 async def schedule_source(day,allow_market_fallback=True):
  # 赛程唯一数据源：Polymarket Gamma 市场；不请求任何第三方体育赛程或比分接口。
@@ -807,7 +807,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   vals=[(None,None) if isinstance(v,BaseException) else v for v in vals]
   # 过滤已结束比赛：先看 Polymarket 状态；盘口双方都空且已开赛 165 分钟以上时作为结算后兜底。
   checked_now=datetime.now(tz)
-  visible=[(g,v) for g,v in zip(games,vals) if not schedule_game_is_finished(g.get("m"),v,checked_now)]
+  visible=[(g,v) for g,v in zip(games,vals) if not schedule_game_is_finished(g.get("m"),v,checked_now,g["event"]["dt"].isoformat())]
   games=[g for g,v in visible]
   vals=[v for g,v in visible]
   if not games:
