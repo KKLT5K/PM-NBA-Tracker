@@ -700,10 +700,11 @@ async def today(u,c,edit=False,page_offset=0):
    body="\n──────────────\n".join(x[0] for x in part)
    if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
-   nav=[]
-   if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:today:{max(0,off-6)}"))
-   if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:today:{off+6}"))
-   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:today:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   rows=[]
+   if off+6<len(cards):rows.append([InlineKeyboardButton("下一页",callback_data=f"p:today:{off+6}")])
+   rows.append([InlineKeyboardButton("刷新",callback_data=f"p:refresh:today:{off}")])
+   rows.append([InlineKeyboardButton("返回",callback_data="p:home")])
+   markup=InlineKeyboardMarkup(rows)
    blocks=schedule_rich_blocks(day,"今日",off,part,len(cards))
    if edit:
     changed=await rich_edit_schedule(u.message,blocks,markup,body)
@@ -843,10 +844,11 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    part=cards[off:off+6];body="\n──────────────\n".join(part)
    if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
-   nav=[]
-   if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:tomorrow:{max(0,off-6)}"))
-   if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:tomorrow:{off+6}"))
-   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:tomorrow:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   rows=[]
+   if off+6<len(cards):rows.append([InlineKeyboardButton("下一页",callback_data=f"p:tomorrow:{off+6}")])
+   rows.append([InlineKeyboardButton("刷新",callback_data=f"p:refresh:tomorrow:{off}")])
+   rows.append([InlineKeyboardButton("返回",callback_data="p:home")])
+   markup=InlineKeyboardMarkup(rows)
    blocks=schedule_rich_blocks(day,label,off,part,len(cards))
    if edit:
     changed=await rich_edit_schedule(u.message,blocks,markup,body)
