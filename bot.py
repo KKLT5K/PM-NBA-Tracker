@@ -348,7 +348,7 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
- # 原生 Rich Message 紧凑表格：左侧队名，右侧赔率明确右对齐。
+ # Telegram Rich Message native compact table: team names left, odds right.
  odds_table={
   "type":"table",
   "is_compact":True,
@@ -367,8 +367,7 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  return [
   {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
   {"type":"divider"},
-  team_a,
-  team_b,
+  odds_table,
   {"type":"divider"},
   {"type":"paragraph","text":volume_text},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
@@ -377,17 +376,550 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
    {"text":"↩️ 返回赛程","callback_data":back_data}
   ]}
  ]
- volume_text="24小时成交量  $" + f"{m['vol']:,.0f}" + "\n流动性  $" + f"{m['liq']:,.0f}"
- return [
-  {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
-  {"type":"divider"},
-  team_a,
-  team_b,
-  {"type":"divider"},
-  {"type":"paragraph","text":volume_text},
-  {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
-  {"type":"buttons","buttons":[
-   {"text":"🔄 刷新赔率","callback_data":refresh_data,"style":"primary"},
-   {"text":"↩️ 返回赛程","callback_data":back_data}
-  ]}
- ]
+
+def detail_fallback(m,prices):
+ a,b=team_names(m)
+ pa,pb=prices
+ raw=m.get("start_at","")
+ try:
+  dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+  if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+  dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
+  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
+  top=f"{dt.month}月{dt.day}日 {weekdays[dt.weekday()]} · {dt.strftime('%H:%M')}（北京时间）"
+  state="🕒 未开始" if dt>datetime.now(ZoneInfo("Asia/Shanghai")) else "🔴 正在进行"
+ except Exception:
+  top="比赛时间暂未公布";state="⚪ 状态待确认"
+ if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
+ aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
+ team_a=html.escape(f"{aa} {cn(a)}")
+ team_b=html.escape(f"{ab} {cn(b)}")
+ safe_top=html.escape(top);safe_state=html.escape(state)
+ slug=html.escape(str(m.get("slug","")),quote=True)
+ return (f"<b>{safe_top}</b>\n{safe_state}\n\n"
+         f"<b>{team_a}　{fmt(pa)}</b>\n"
+         f"<b>{team_b}　{fmt(pb)}</b>\n\n"
+         "24小时成交量：$" + format(m.get('vol') or 0, ',.0f') + "\n流动性：$" + format(m.get('liq') or 0, ',.0f') + "\n"
+         f'<a href="https://polymarket.com/event/{slug}">打开 Polymarket 大盘</a>')
+
+def detail_fallback_markup(m,return_day,return_offset):
+ market_key=str(m.get("id") or m.get("yes") or "")
+ return InlineKeyboardMarkup([[
+  InlineKeyboardButton("🔄 刷新赔率",callback_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"),
+  InlineKeyboardButton("↩️ 返回赛程",callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
+ ]])
+
+async def rich_edit_detail(message,m,prices,return_day,return_offset):
+ blocks=detail_rich_blocks(m,prices,return_day,return_offset)
+ markup=detail_fallback_markup(m,return_day,return_offset)
+ try:
+  await telegram_rich_call("editMessageText",{
+   "chat_id":message.chat_id,"message_id":message.message_id,
+   "rich_message":{"blocks":blocks},"reply_markup":{"inline_keyboard":[]}
+  })
+  return True
+ except Exception as e:
+  if "message is not modified" in str(e).lower():return False
+  log.warning("Rich detail edit unavailable; using standard Telegram message: %s",e)
+  await message.edit_text(detail_fallback(m,prices),parse_mode="HTML",reply_markup=markup,disable_web_page_preview=True)
+  return True
+
+async def rich_edit_schedule(message,blocks,markup,fallback_text):
+ try:
+  payload={"chat_id":message.chat_id,"message_id":message.message_id,
+           "rich_message":{"blocks":blocks},"reply_markup":markup.to_dict()}
+  await telegram_rich_call("editMessageText",payload)
+  return True
+ except Exception as e:
+  if "message is not modified" in str(e).lower():return False
+  log.warning("Rich Message edit unavailable; using standard Telegram edit: %s",e)
+  await message.edit_text(fallback_text,reply_markup=markup,disable_web_page_preview=True)
+  return True
+
+def alias(s):
+ t=s.strip().lower()
+ for a in sorted(ALIASES,key=len,reverse=True):
+  if a in t:return ALIASES[a]
+ # 30 支球队中文全名支持任意连续片段搜索，例如“森林”匹配森林狼、“尔特”匹配凯尔特人。
+ if t:
+  matches={key for key,name in CN.items() if t in name.lower()}
+  if len(matches)==1:return next(iter(matches))
+ return t
+async def render(m,prices=None):
+ a,b=team_names(m)
+ pa,pb=prices if prices is not None else await polymarket_display_prices(m)
+ # 不用一方价格反推另一方；两边报价必须分别从 Polymarket 取得。
+ raw=m.get("start_at","")
+ try:
+  dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+  if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+  dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
+  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
+  date_line=f"📅 比赛时间：{dt.month}月{dt.day}日 {weekdays[dt.weekday()]} {dt.strftime('%H:%M')}（北京时间）"
+ except Exception:
+  dt=None
+  date_line="📅 比赛时间：暂未公布"
+ # 用户规则：任一方赔率达到 100¢（按界面分值四舍五入）时，显示已结束。
+ # 使用 99.5¢ 阈值，与 fmt() 的 ROUND_HALF_UP 显示规则保持一致。
+ price_resolved=(pa is not None and pa>=0.995) or (pb is not None and pb>=0.995)
+ if price_resolved:
+  state_line="🏁 已结束"
+ elif dt is not None:
+  state_line="🕒 未开始" if dt>datetime.now(ZoneInfo("Asia/Shanghai")) else "🔴 正在进行"
+ else:
+  state_line="⚪ 状态待确认"
+ animal_a=ANIMALS.get(team_key(a),"❔");animal_b=ANIMALS.get(team_key(b),"❔")
+ # 状态基于 Polymarket 市场仍开放与开赛时间推断；closed/inactive 市场已在搜索候选阶段过滤。
+ # Polymarket 对阵名称右侧球队按现有约定标记为主场。
+ msg=f"🏀 **{animal_a} {cn(a)} vs @{animal_b} {cn(b)}**\n{state_line}\n\n{date_line}\n\n🔵 {animal_a} {cn(a)}：**{fmt(pa)}**\n🔴 @{animal_b} {cn(b)}：**{fmt(pb)}**\n\n24小时成交量：$"+f"{m['vol']:,.0f}"+f"\n流动性：$"+f"{m['liq']:,.0f}"+f"\n[打开 Polymarket 大盘](https://polymarket.com/event/{m['slug']})"
+ key=m["id"] or m["yes"]
+ if len(key)>55:key=m["yes"][:45]
+ return msg,InlineKeyboardMarkup([[InlineKeyboardButton("🔄 刷新价格",callback_data="r:"+key)]])
+async def start(u,c):
+ text="🏀 PM NBA 赔率终端\n\n📅 北京时间\n🟢 机器人运行正常\n🔗 数据来源：Polymarket\n\n选择功能，或直接发送球队名称查询。"
+ keyboard=InlineKeyboardMarkup([
+  [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
+  [InlineKeyboardButton("🔎 球队查询",callback_data="p:search"),InlineKeyboardButton("🔄 刷新赔率",callback_data="p:refresh")],
+ ])
+ await u.message.reply_text(text,reply_markup=keyboard)
+async def panel_action(u,c):
+ q=u.callback_query
+ action=q.data[2:]
+
+ if action.startswith("detail:"):
+  parts=action.split(":")
+  try:
+   if len(parts)==4 and parts[1]=="back":
+    return_day=parts[2];return_offset=int(parts[3])
+    if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
+    class PanelUpdate: pass
+    fake=PanelUpdate();fake.message=q.message
+    result=await (today(fake,c,edit=True,page_offset=return_offset) if return_day=="today" else show_day(fake,1,edit=True,page_offset=return_offset))
+    if result is False:
+     fallback=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+     await q.message.edit_text("⚠️ 原赛程暂时无法恢复，但已退出比赛详情。请选择继续查询：",reply_markup=fallback)
+     await q.answer("已退出详情页")
+    else:await q.answer("已返回原赛程")
+    return
+   if len(parts)==5 and parts[1]=="refresh":
+    market_key=parts[2];return_day=parts[3];return_offset=int(parts[4])
+    if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
+    market=next((x for x in MARKETS if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
+    if not market:
+     await load()
+     market=next((x for x in MARKETS if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
+    if not market:
+     fallback=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+     await q.message.edit_text("🏁 这场比赛的 Polymarket 市场已结束或下架，详情已关闭。你可以返回赛程继续查询。",reply_markup=fallback)
+     await q.answer("比赛市场已结束，已退出详情页")
+     return
+    prices=await polymarket_display_prices(market)
+    await rich_edit_detail(q.message,market,prices,return_day,return_offset)
+    await q.answer("🎉 已获取最新 PM 盘口")
+    return
+   await q.answer("详情页操作参数无效",show_alert=True)
+  except Exception:
+   log.exception("rich detail action failed")
+   await q.answer("⚠️ 操作失败，请稍后重试",show_alert=True)
+  return
+ if action.startswith("team:"):
+  parts=action.split(":")
+  if len(parts)!=4:
+   await q.answer("球队查询参数无效",show_alert=True);return
+  _,selected_team,return_day,return_offset=parts
+  if return_day not in ("today","tomorrow"):
+   await q.answer("返回赛程参数无效",show_alert=True);return
+  try:
+   await load()
+   hits=[]
+   for market in MARKETS:
+    if market_is_ended(market):continue
+    a,b=team_names(market);ka,kb=team_key(a),team_key(b)
+    if selected_team in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:hits.append(market)
+   if not hits:
+    await q.answer("暂时没有找到这支球队的有效胜负大盘",show_alert=True);return
+   tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);today_date=now.date()
+   def rank_team_market(market):
+    try:
+     dt=datetime.fromisoformat(str(market.get("start_at") or "").replace("Z","+00:00"))
+     if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+     local=dt.astimezone(tz)
+     if local<=now:return (0,(now-local).total_seconds(),-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+     days=(local.date()-today_date).days
+     if days<=0:return (1,(local-now).total_seconds(),-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+     if days==1:return (2,(local-now).total_seconds(),-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+     return (3,days,(local-now).total_seconds(),-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+    except Exception:return (4,0,-float(market.get("liq") or 0),-float(market.get("vol") or 0))
+   hits.sort(key=rank_team_market)
+   market=hits[0]
+   prices=await require_live_prices(market)
+   await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
+   await q.answer(f"已打开{CN.get(selected_team,selected_team)}的比赛")
+  except Exception:
+   log.exception("team cell callback failed")
+   await q.answer("球队查询失败，请稍后重试",show_alert=True)
+  return
+ if action.startswith("refresh"):
+  try:
+   match=re.fullmatch(r"refresh(?::(today|tomorrow))?(?::([0-9]+))?",action)
+   page_kind=match.group(1) if match and match.group(1) else ("tomorrow" if "明日赛程" in (q.message.text or "") else "today")
+   page_offset=int(match.group(2)) if match and match.group(2) else 0
+   class PanelUpdate: pass
+   fake=PanelUpdate();fake.message=q.message
+   is_tomorrow=(page_kind=="tomorrow")
+   if is_tomorrow:
+    result=await show_day(fake,1,edit=True,page_offset=page_offset)
+   else:
+    result=await today(fake,c,edit=True,page_offset=page_offset)
+   if result is False:
+    await q.answer("⚠️ 刷新失败：未能完整获取最新 CLOB 盘口")
+   elif result == "unchanged":
+    await q.answer("🎉 已获取最新 PM 盘口，赔率无变化")
+   else:
+    await q.answer("🎉 已获取最新 PM 盘口")
+  except Exception:
+   log.exception("panel refresh failed")
+   await q.answer("⚠️ 刷新失败：获取最新 PM 盘口失败")
+  return
+ await q.answer()
+ page_match=re.fullmatch(r"(today|tomorrow):(\d+)",action)
+ if page_match:
+  page_offset=int(page_match.group(2))
+  class PanelUpdate: pass
+  fake=PanelUpdate();fake.message=q.message
+  if page_match.group(1)=="today":
+   await today(fake,c,edit=True,page_offset=page_offset)
+  else:
+   await show_day(fake,1,edit=True,page_offset=page_offset)
+  return
+ if action=="home":
+  text="🏀 PM NBA 赔率终端\n\n📅 北京时间\n🟢 机器人运行正常\n🔗 数据来源：Polymarket\n\n选择功能，或直接发送球队名称查询。"
+  keyboard=InlineKeyboardMarkup([
+   [InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],
+   [InlineKeyboardButton("🔎 球队查询",callback_data="p:search"),InlineKeyboardButton("🔄 刷新赔率",callback_data="p:refresh")],
+  ])
+  await q.message.edit_text(text,reply_markup=keyboard)
+ elif action=="today":
+  class PanelUpdate: pass
+  fake=PanelUpdate();fake.message=q.message
+  await today(fake,c,edit=True)
+ elif action=="tomorrow":
+  class PanelUpdate: pass
+  fake=PanelUpdate();fake.message=q.message
+  await show_day(fake,1,edit=True,page_offset=0)
+ elif action=="search":
+  await q.message.edit_text("🔎 球队查询\n\n请直接发送球队名称，例如：76人、森林狼、湖人。",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]]))
+
+async def today(u,c,edit=False,page_offset=0):
+ try:
+  await load()
+  tz=ZoneInfo("Asia/Shanghai")
+  day=datetime.now(tz).date()
+  games=await schedule_source(day)
+  if not games:
+   empty_text="🏀 PM NBA / 今日赛程\n\n📭 Polymarket 暂时没有今日 NBA 胜负市场。\n\n可以查看明日赛程，或稍后重新查询。"
+   empty_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   if edit:
+    await u.message.edit_text(empty_text,reply_markup=empty_markup)
+    return "updated"
+   await u.message.reply_text(empty_text,reply_markup=empty_markup)
+   return False
+  market_by_pair={}
+  for m in MARKETS:
+   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
+   pair=frozenset((ka,kb))
+   if ka not in ANIMALS or kb not in ANIMALS:continue
+   raw=m.get("start_at")
+   if raw:
+    try:
+     md=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+     if md.tzinfo is None:md=md.replace(tzinfo=timezone.utc)
+     if md.astimezone(tz).date()!=day:continue
+    except Exception:pass
+   if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:
+    market_by_pair[pair]=m
+  ordered=sorted(games.values(),key=lambda e:e["dt"])
+  cards=[]
+  for i,e in enumerate(ordered,1):
+   home=e["home"];away=e["away"];status=e.get("status","")
+   hs=e.get("home_score");aws=e.get("away_score")
+   time=e["dt"].strftime("%H:%M")
+   away_name=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
+   home_name=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
+   live=status in ("inprogress","live")
+   if status=="finished":
+    if hs is not None and aws is not None:
+     away_mark="✅" if aws>hs else ("❌" if aws<hs else "➖")
+     home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
+     line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
+    else:
+     line=team_row(away_name,'比分暂缺')+'\n'+team_row(home_name,'—')
+    cards.append((f"{time}  ·  🏁 已结束\n{line}",None))
+   elif live:
+    m=market_by_pair.get(frozenset((away,home)))
+    if m:
+     a,b=team_names(m);pa,pb=await polymarket_display_prices(m)
+     price_map={team_key(a):pa,team_key(b):pb}
+     line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
+     cards.append((f"{time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
+    else:
+     line=team_row(away_name,'赔率暂不可用')+'\n'+team_row(home_name,'—')
+     cards.append((f"{time}  ·  🔴 进行中\n{line}",None))
+   else:
+    m=market_by_pair.get(frozenset((away,home)))
+    if m:
+     a,b=team_names(m);pa,pb=await polymarket_display_prices(m)
+     price_map={team_key(a):pa,team_key(b):pb}
+     line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
+     cards.append((f"{time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
+    else:
+     line=f"{away_name}  赔率暂不可用\n{home_name}"
+     cards.append((f"{time}  ·  🕒 未开始\n{line}",None))
+  page_offsets=[page_offset]
+  for off in page_offsets:
+   if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新打开今日赛程")
+   part=cards[off:off+6]
+   body="\n──────────────\n".join(x[0] for x in part)
+   if off==0:body=f"🏀 PM NBA  /  今日赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
+   else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
+   nav=[]
+   if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:today:{max(0,off-6)}"))
+   if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:today:{off+6}"))
+   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:today:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   blocks=schedule_rich_blocks(day,"今日",off,part,len(cards))
+   if edit:
+    changed=await rich_edit_schedule(u.message,blocks,markup,body)
+   else:
+    await rich_reply_schedule(u.message,blocks,markup,body)
+  return ("updated" if changed else "unchanged") if edit else True
+ except Exception:
+  log.exception("today schedule failed")
+  if edit:return False
+  await u.message.reply_text("读取今日 NBA 赛程失败，请稍后再试。")
+  return False
+
+async def refresh_live(u,c):
+ q=u.callback_query
+ old=q.message.text or ""
+ markup=q.message.reply_markup
+ try:
+  market_id=q.data[2:]
+  m=next((x for x in MARKETS if x.get("id")==market_id),None)
+  if not m:
+   await load()
+   m=next((x for x in MARKETS if x.get("id")==market_id),None)
+  if not m:
+   await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。")
+   return
+  a,b=team_names(m)
+  pa,pb=await require_live_prices(m)
+  ka,kb=team_key(a),team_key(b)
+  line=f"{ANIMALS.get(ka,'❔')} {cn(a)} {fmt(pa)}　@{ANIMALS.get(kb,'❔')} {cn(b)} {fmt(pb)}"
+  lines=old.split("\n")
+  replaced=False
+  for idx in range(len(lines)-1):
+   if (cn(a) in lines[idx] and cn(b) in lines[idx+1]) or (cn(b) in lines[idx] and cn(a) in lines[idx+1]):
+    for pos in (idx,idx+1):
+     team_key_here=ka if cn(a) in lines[pos] else kb
+     team_name_here=cn(a) if team_key_here==ka else cn(b)
+     team_price_here=pa if team_key_here==ka else pb
+     animal_here=ANIMALS.get(team_key_here,"❔")
+     away_marker="@" if "@" in lines[pos] else ""
+     lines[pos]=f"{animal_here} {away_marker}{team_name_here} {fmt(team_price_here)}"
+    replaced=True
+    break
+  if not replaced:
+   await q.answer("⚠️ 这场比赛的赛程行已变化，请重新发送 /today 查询。")
+   return
+  updated_text="\n".join(lines)
+  # Telegram 返回的 message.text 是解析后的纯文本；这里直接编辑更新行，若内容未变则不发编辑请求。
+  if updated_text!=old:
+   try:
+    await q.edit_message_text(updated_text,reply_markup=markup,disable_web_page_preview=True)
+   except Exception as edit_error:
+    if "Message is not modified" not in str(edit_error):
+     raise
+  await q.answer("🎉 已获取最新 PM 盘口")
+ except Exception:
+  log.exception("today odds refresh failed")
+  await q.answer("⚠️ 刷新失败")
+
+async def show_day(u,day_offset,edit=False,page_offset=0):
+ try:
+  await load()
+  tz=ZoneInfo("Asia/Shanghai")
+  day=datetime.now(tz).date()+timedelta(days=day_offset)
+  official=await schedule_source(day)
+  for m in MARKETS:
+   raw=m.get("start_at")
+   if not raw:continue
+   try:
+    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+    dt=dt.astimezone(tz)
+   except Exception:continue
+   if dt.date()!=day:continue
+   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
+   # Reject non-team markets (e.g. odd/even) before they can become schedule rows.
+   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
+   if pair not in official:
+    official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
+  if not official:
+   if edit:return False
+   await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
+   return False
+  market_by_pair={}
+  for m in MARKETS:
+   ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
+   pair=frozenset((ka,kb))
+   if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
+  games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
+  games.sort(key=lambda x:x["event"]["dt"])
+  if not games:
+   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
+  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
+  label="今日" if day_offset==0 else "明日"
+  header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
+  sem=asyncio.Semaphore(6)
+  async def get_prices(m):
+   if not m:return (None,None)
+   async with sem:
+    try:
+     # A single unavailable market must never cancel the remaining schedule rows.
+     return await polymarket_display_prices(m)
+    except Exception:
+     log.exception("Skipping invalid CLOB quote for one schedule market id=%s",m.get("id"))
+     return (None,None)
+  vals=await asyncio.gather(*(get_prices(g["m"]) for g in games),return_exceptions=True)
+  vals=[(None,None) if isinstance(v,BaseException) else v for v in vals]
+  cards=[]
+  for i,(g,pv) in enumerate(zip(games,vals),1):
+   e=g["event"];m=g["m"];home=e["home"];away=e["away"]
+   home_txt="@"+f"{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
+   away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
+   if m:
+    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
+    price_map={ka:pv[0],kb:pv[1]}
+    h_now=price_map.get(home);a_now=price_map.get(away)
+   else:h_now=a_now=None
+   status=e.get("status","")
+   state="🏁 已结束" if status=="finished" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始")
+   score=""
+   if status=="finished" or status in ("inprogress","live"):
+    hs=e.get("home_score");ascore=e.get("away_score")
+    if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
+   cards.append(f"{e['dt'].strftime('%H:%M')}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
+  page_offsets=[page_offset]
+  for off in page_offsets:
+   if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
+   part=cards[off:off+6];body="\n──────────────\n".join(part)
+   if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
+   else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
+   nav=[]
+   if off>0:nav.append(InlineKeyboardButton("⬅️ 上一页",callback_data=f"p:tomorrow:{max(0,off-6)}"))
+   if off+6<len(cards):nav.append(InlineKeyboardButton("下一页 ➡️",callback_data=f"p:tomorrow:{off+6}"))
+   markup=InlineKeyboardMarkup(([nav] if nav else [])+[[InlineKeyboardButton("🔄 刷新本页赔率",callback_data=f"p:refresh:tomorrow:{off}")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+   blocks=schedule_rich_blocks(day,label,off,part,len(cards))
+   if edit:
+    changed=await rich_edit_schedule(u.message,blocks,markup,body)
+   else:
+    await rich_reply_schedule(u.message,blocks,markup,body)
+  return ("updated" if changed else "unchanged") if edit else True
+ except Exception as e:
+  log.warning("day schedule failed: %s",e)
+  if edit:return False
+  await u.message.reply_text("暂时无法读取赛程，请稍后再试。")
+  return False
+async def tomorrow(u,c):
+ await show_day(u,1)
+
+async def search(u,c):
+ raw=(u.message.text or "").strip()
+ if not raw:return
+ if raw in ("今天","今日","今天比赛","今天赛程","今日赛程","今日比赛","今天比赛列表"):
+  await today(u,c);return
+ if raw in ("明天","明日","明天比赛","明天赛程","明日赛程","明日比赛","明天比赛列表","明日比赛列表","赛程","比赛目录"):
+  await tomorrow(u,c);return
+ q=alias(raw);qkey=team_key(q);await load()
+ # 只按标准化后的球队 key 精确匹配双方，不能在整段标题里做子字符串搜索。
+ hits=[]
+ for m in MARKETS:
+  if market_is_ended(m):continue
+  a,b=team_names(m);ka,kb=team_key(a),team_key(b)
+  if qkey in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
+   hits.append(m)
+ if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
+ # 结果严格按：未结束且已开赛（视为进行中）→ 北京时间今天未开赛 → 明天 → 后天及以后。
+ # 是否结束只认 Polymarket closed/active 状态，不再用“开赛超过 N 小时”粗暴过滤。
+ tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);today_date=now.date()
+ def market_rank(m):
+  raw_start=m.get("start_at") or ""
+  try:
+   dt=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
+   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+   local_dt=dt.astimezone(tz)
+   if local_dt<=now:
+    return (0,(now-local_dt).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   days=(local_dt.date()-today_date).days
+   if days<=0:return (1,(local_dt-now).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   if days==1:return (2,(local_dt-now).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+   return (3,days,(local_dt-now).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+  except Exception:
+   return (4,0,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
+ hits.sort(key=market_rank)
+ market=hits[0]
+ prices=await require_live_prices(market)
+ try:
+  start=datetime.fromisoformat(str(market.get("start_at") or "").replace("Z","+00:00"))
+  if start.tzinfo is None:start=start.replace(tzinfo=timezone.utc)
+  return_day="tomorrow" if start.astimezone(tz).date()==today_date+timedelta(days=1) else "today"
+ except Exception:return_day="today"
+ await rich_reply_detail(u.message,market,prices,return_day,0)
+async def refresh(u,c):
+ q=u.callback_query
+ old=q.message.text or ""
+ markup=q.message.reply_markup
+ try:
+  key=q.data[2:]
+  m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
+  if not m:
+   await load()
+   m=next((x for x in MARKETS if x["id"]==key or x["yes"]==key),None)
+  if not m:
+   await q.answer("⚠️ 暂时无法获取最新市场数据，请稍后重试。")
+   return
+  pa,pb=await require_live_prices(m)
+  a,b=team_names(m)
+  msg,kb=await render(m,(pa,pb))
+  # Telegram 的旧消息文本是解析后的纯文本，而 msg 含 Markdown 标记；先规范化后比较，避免无变化时触发 BadRequest。
+  plain_msg=msg.replace("**","")
+  plain_msg=re.sub(r"\[([^\]]+)\]\([^)]+\)",r"\1",plain_msg)
+  if plain_msg!=old:
+   try:
+    await q.edit_message_text(msg,parse_mode="Markdown",reply_markup=kb,disable_web_page_preview=True)
+   except Exception as edit_error:
+    if "Message is not modified" not in str(edit_error):
+     raise
+  await q.answer("✅ 已获取最新盘口")
+ except Exception:
+  log.exception("market odds refresh failed")
+  await q.answer("⚠️ 刷新失败")
+
+async def init(app):
+ global HTTP
+ HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
+ await app.bot.set_my_commands([
+  BotCommand("start","打开控制面板"),
+  BotCommand("today","查看今日赛程"),
+  BotCommand("tomorrow","查看明日赛程"),
+  BotCommand("help","查看使用帮助"),
+ ])
+async def shutdown(app):
+ if HTTP:await HTTP.close()
+def main():
+ if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
+ app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
+ app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CallbackQueryHandler(panel_action,pattern=r"^p:"));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
+ app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh_live,pattern=r"^g:"));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
+if __name__=="__main__":main()
