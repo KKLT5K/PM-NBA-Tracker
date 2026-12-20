@@ -266,52 +266,45 @@ async def telegram_rich_call(method,payload):
  return data.get("result")
 
 def schedule_rich_blocks(day,label,offset,part,total):
- # Keep the existing table layout; make only the team name an in-cell callback button.
  day_kind="today" if label=="今日" else "tomorrow"
- def team_cell(line):
+ def team_row(line):
   line=str(line).strip().replace("@","")
   tokens=line.split()
-  if not tokens:return "—"
-  if len(tokens)==1:return tokens[0]
+  if not tokens:return {"type":"heading","size":2,"text":"—"}
+  if len(tokens)==1:
+   return {"type":"heading","size":2,"text":tokens[0]}
   price=tokens[-1]
+  animal=tokens[0]
   team=" ".join(tokens[1:-1]).strip()
-  if not team:return f"{tokens[0]}\n{price}"
-  full_name=f"{tokens[0]} {team}"
+  if not team:
+   return {"type":"heading","size":2,"text":[animal+" ",{"type":"bold","text":price}]}
+  full_name=f"{animal} {team}"
   key=team_key(team)
-  return [
+  return {"type":"heading","size":2,"text":[
    {"type":"button","button":{"text":full_name,"callback_data":f"p:team:{key}:{day_kind}:{offset}","style":"link"}},
-   f"\n{price}"
-  ]
- rows=[[
-  {"text":"时间","is_header":True,"align":"center"},
-  {"text":"客","is_header":True,"align":"center"},
-  {"text":"主","is_header":True,"align":"center"}
- ]]
- for item in part:
+   "　",
+   {"type":"bold","text":price}
+  ]}
+ blocks=[
+  {"type":"heading","text":f"🏀 PM NBA · {label}赛程","size":3},
+  {"type":"paragraph","text":f"📅 {day.isoformat()} · 北京时间　{offset//6+1}/{(total+5)//6}页"},
+  {"type":"divider"}
+ ]
+ for index,item in enumerate(part):
   raw=item[0] if isinstance(item,tuple) else item
   lines=[line.strip() for line in str(raw).splitlines() if line.strip()]
   head=lines[0] if lines else ""
   pieces=[x.strip() for x in head.split("·")]
   game_time=pieces[0] if pieces else ""
   state=pieces[1] if len(pieces)>1 else ""
-  state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip() or "—"
-  time_cell=f"{game_time}\n{state}"
-  away=team_cell(lines[1]) if len(lines)>1 else "—"
-  home=team_cell(lines[2]) if len(lines)>2 else "—"
-  rows.append([
-   {"text":time_cell,"align":"center"},
-   {"text":away,"align":"center"},
-   {"text":home,"align":"center"}
-  ])
- page=f"{offset//6+1}/{(total+5)//6}页"
- date_text=f"📅 {day.isoformat()} · 北京时间　{page}"
- return [
-  {"type":"heading","text":f"🏀 PM NBA · {label}赛程","size":3},
-  {"type":"paragraph","text":date_text},
-  {"type":"divider"},
-  {"type":"table","is_compact":True,"is_bordered":True,"cells":rows},
-  {"type":"footer","text":"📡 Polymarket CLOB 参考赔率"}
- ]
+  state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip()
+  time_text=f"{game_time} · {state}" if state else game_time
+  blocks.append({"type":"paragraph","text":{"type":"bold","text":time_text}})
+  if len(lines)>1:blocks.append(team_row(lines[1]))
+  if len(lines)>2:blocks.append(team_row(lines[2]))
+  if index<len(part)-1:blocks.append({"type":"divider"})
+ blocks.append({"type":"footer","text":"📡 Polymarket CLOB · 参考赔率"})
+ return blocks
 
 async def rich_reply_schedule(message,blocks,markup,fallback_text):
  try:
