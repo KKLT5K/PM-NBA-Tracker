@@ -363,7 +363,6 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  odds_table={
   "type":"table",
   "is_compact":True,
-  "is_bordered":False,
   "cells":[
    [
     {"text":[{"type":"bold","text":f"{animal_a} {cn(a)}"}],"align":"left","valign":"middle"},
