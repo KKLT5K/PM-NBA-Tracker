@@ -360,20 +360,12 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
- odds_table={
-  "type":"table",
-  "is_compact":True,
-  "cells":[
-   [
-    {"text":[{"type":"bold","text":f"{animal_a} {cn(a)}"}],"align":"left","valign":"middle"},
-    {"text":[{"type":"bold","text":fmt(pa)}],"align":"left","valign":"middle","size":3}
-   ],
-   [
-    {"text":[{"type":"bold","text":f"{animal_b} {cn(b)}"}],"align":"left","valign":"middle"},
-    {"text":[{"type":"bold","text":fmt(pb)}],"align":"left","valign":"middle","size":3}
-   ]
-  ]
- }
+ odds_blocks=[
+  {"type":"paragraph","text":[{"type":"bold","text":f"{animal_a} {cn(a)}"}]},
+  {"type":"heading","text":fmt(pa),"size":1},
+  {"type":"paragraph","text":[{"type":"bold","text":f"{animal_b} {cn(b)}"}]},
+  {"type":"heading","text":fmt(pb),"size":1}
+ ]
  vol="$" + format(m.get("vol") or 0,",.0f")
  liq="$" + format(m.get("liq") or 0,",.0f")
  return [
@@ -381,7 +373,7 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
   {"type":"divider"},
   {"type":"heading","text":"即时赔率","size":2},
-  odds_table,
+  *odds_blocks,
   {"type":"divider"},
   {"type":"paragraph","text":[{"type":"bold","text":"24小时成交量"},"\n"+vol]},
   {"type":"paragraph","text":[{"type":"bold","text":"市场流动性"},"\n"+liq]},
