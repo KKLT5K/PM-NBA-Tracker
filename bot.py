@@ -280,9 +280,11 @@ def schedule_rich_blocks(day,label,offset,part,total):
    return {"type":"heading","size":2,"text":[animal+" ",{"type":"bold","text":price}]}
   full_name=f"{animal} {team}"
   key=team_key(team)
+  # 以四字队名「凯尔特人」后的赔率起点为基准：四字留1格，三字留2格，二字留3格。
+  gap="　"*max(1,5-len(team))
   return {"type":"heading","size":2,"text":[
    {"type":"button","button":{"text":full_name,"callback_data":f"p:team:{key}:{day_kind}:{offset}","style":"link"}},
-   "　",
+   gap,
    {"type":"bold","text":price}
   ]}
  blocks=[
