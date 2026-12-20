@@ -265,6 +265,12 @@ async def telegram_rich_call(method,payload):
   raise RuntimeError(data.get("description") or f"Telegram {method} failed")
  return data.get("result")
 
+def shichen_label(value):
+ try:
+  hour=int(str(value).split(":",1)[0])
+ except Exception:return ""
+ return ("子时" if hour in (23,0) else "丑时" if 1<=hour<3 else "寅时" if 3<=hour<5 else "卯时" if 5<=hour<7 else "辰时" if 7<=hour<9 else "巳时" if 9<=hour<11 else "午时" if 11<=hour<13 else "未时" if 13<=hour<15 else "申时" if 15<=hour<17 else "酉时" if 17<=hour<19 else "戌时" if 19<=hour<21 else "亥时")
+
 def schedule_rich_blocks(day,label,offset,part,total):
  day_kind="today" if label=="今日" else "tomorrow"
  def team_row(line):
@@ -300,7 +306,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   game_time=pieces[0] if pieces else ""
   state=pieces[1] if len(pieces)>1 else ""
   state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip()
-  time_text=f"{game_time} · {state}" if state else game_time
+  shichen=shichen_label(game_time)
+  time_text=f"{shichen} · {game_time} · {state}" if state and shichen else (f"{game_time} · {state}" if state else game_time)
   blocks.append({"type":"paragraph","text":{"type":"bold","text":time_text}})
   if len(lines)>1:blocks.append(team_row(lines[1]))
   if len(lines)>2:blocks.append(team_row(lines[2]))
@@ -670,6 +677,7 @@ async def today(u,c,edit=False,page_offset=0):
    home=e["home"];away=e["away"];status=e.get("status","")
    hs=e.get("home_score");aws=e.get("away_score")
    time=e["dt"].strftime("%H:%M")
+   time=f"{shichen_label(time)} · {time}"
    away_name=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
    home_name=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
    live=status in ("inprogress","live")
@@ -846,7 +854,8 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    if status=="finished" or status in ("inprogress","live"):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
-   cards.append(f"{e['dt'].strftime('%H:%M')}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
+   game_time=e["dt"].strftime("%H:%M")
+   cards.append(f"{shichen_label(game_time)} · {game_time}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
   page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
