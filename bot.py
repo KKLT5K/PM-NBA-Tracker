@@ -1,6 +1,7 @@
 import os,json,re,logging,asyncio,aiohttp,html
 from datetime import datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
+from urllib.parse import urlencode
 from telegram import BotCommand,Update,InlineKeyboardButton,InlineKeyboardMarkup
 from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQueryHandler,ContextTypes,filters
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
@@ -387,7 +388,8 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"paragraph","text":[{"type":"bold","text":"市场流动性"},"\n"+liq]},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
   {"type":"buttons","buttons":[
-   {"text":"🔄 刷新赔率","callback_data":refresh_data,"style":"primary"},
+   {"text":"📊 打开完整赔率卡片","url":odds_miniapp_url(m),"style":"primary"},
+   {"text":"🔄 刷新赔率","callback_data":refresh_data},
    {"text":"↩️ 返回赛程","callback_data":back_data}
   ]}
  ]
@@ -421,12 +423,38 @@ def detail_fallback(m,prices):
          "<b>市场流动性</b>\n$" + format(m.get('liq') or 0, ',.0f') + "\n\n"
          f'<a href="https://polymarket.com/event/{slug}">打开 Polymarket 大盘</a>')
 
+def odds_miniapp_url(m):
+ a,b=team_names(m)
+ raw=m.get("start_at","")
+ try:
+  dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+  if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+  dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
+  weekdays=["周一","周二","周三","周四","周五","周六","周日"]
+  date_text=f"{dt.month}月{dt.day}日 {weekdays[dt.weekday()]} · {dt.strftime('%H:%M')}（北京时间）"
+ except Exception:
+  date_text="比赛时间暂未公布"
+ params={
+  "a":f"{ANIMALS.get(team_key(a),'❔')} {cn(a)}",
+  "b":f"{ANIMALS.get(team_key(b),'❔')} {cn(b)}",
+  "yes":str(m.get("yes") or ""),
+  "no":str(m.get("no") or ""),
+  "date":date_text,
+  "vol":str(m.get("vol") or 0),
+  "liq":str(m.get("liq") or 0),
+ }
+ return "https://pm-nba-odds-ui-production.up.railway.app/?"+urlencode(params)
+
+
 def detail_fallback_markup(m,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
- return InlineKeyboardMarkup([[
-  InlineKeyboardButton("🔄 刷新赔率",callback_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"),
-  InlineKeyboardButton("↩️ 返回赛程",callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
- ]])
+ return InlineKeyboardMarkup([
+  [InlineKeyboardButton("📊 打开完整赔率卡片",url=odds_miniapp_url(m))],
+  [
+   InlineKeyboardButton("🔄 刷新赔率",callback_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"),
+   InlineKeyboardButton("↩️ 返回赛程",callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
+  ]
+ ])
 
 async def rich_edit_detail(message,m,prices,return_day,return_offset):
  blocks=detail_rich_blocks(m,prices,return_day,return_offset)
