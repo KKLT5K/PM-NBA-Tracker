@@ -67,8 +67,9 @@ def schedule_game_is_finished(m,prices,now):
  # 先尊重 Polymarket 明确的结束状态；若市场仍标记 active，
  # 只有开赛至少 165 分钟且双方 CLOB 均无有效赔率时才判定结束。
  # 单纯盘口暂缺或比赛刚开赛，绝不据此删除比赛。
+ if not m:return False
  if market_is_ended(m):return True
- if not m or not prices or len(prices)<2:return False
+ if not prices or len(prices)<2:return False
  if prices[0] is not None or prices[1] is not None:return False
  try:
   dt=datetime.fromisoformat(str(m.get("start_at") or "").replace("Z","+00:00"))
