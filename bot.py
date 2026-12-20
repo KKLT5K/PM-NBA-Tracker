@@ -337,6 +337,8 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   dt=None
  if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):
   state="🏁 已结束"
+ elif pa is None and pb is None:
+  state="⚪ 盘口暂不可用（可能已结算）"
  elif dt is not None:
   state="🕒 未开始" if dt>datetime.now(ZoneInfo("Asia/Shanghai")) else "🔴 正在进行"
  else:
@@ -486,8 +488,12 @@ async def panel_action(u,c):
     if not market:
      await load()
      market=next((x for x in MARKETS if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
-    if not market:raise RuntimeError("market not found")
-    prices=await require_live_prices(market)
+    if not market:
+     fallback=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+     await q.message.edit_text("🏁 这场比赛的 Polymarket 市场已结束或下架，详情已关闭。你可以返回赛程继续查询。",reply_markup=fallback)
+     await q.answer("比赛市场已结束，已退出详情页")
+     return
+    prices=await polymarket_display_prices(market)
     await rich_edit_detail(q.message,market,prices,return_day,return_offset)
     await q.answer("🎉 已获取最新 PM 盘口")
     return
@@ -632,7 +638,7 @@ async def today(u,c,edit=False,page_offset=0):
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else polymarket_display_prices(m))
+     a,b=team_names(m);pa,pb=await polymarket_display_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
      line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
      cards.append((f"{time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
@@ -642,7 +648,7 @@ async def today(u,c,edit=False,page_offset=0):
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await (require_live_prices(m) if edit else polymarket_display_prices(m))
+     a,b=team_names(m);pa,pb=await polymarket_display_prices(m)
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
      cards.append((f"{time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
