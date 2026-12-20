@@ -650,6 +650,22 @@ async def today(u,c,edit=False,page_offset=0):
     except Exception:pass
    if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:
     market_by_pair[pair]=m
+  # /today 独立于 show_day()：必须在生成卡片前单独过滤已结束比赛。
+  price_by_pair={}
+  async def today_price(pair,event):
+   m=market_by_pair.get(pair)
+   if not m:return pair,event,None,(None,None)
+   try:prices=await polymarket_display_prices(m)
+   except Exception:prices=(None,None)
+   return pair,event,m,prices
+  checked_now=datetime.now(tz)
+  checked=await asyncio.gather(*(today_price(pair,event) for pair,event in games.items()))
+  visible_games={}
+  for pair,event,m,prices in checked:
+   if schedule_game_is_finished(m,prices,checked_now,event["dt"].isoformat()):continue
+   visible_games[pair]=event
+   price_by_pair[pair]=prices
+  games=visible_games
   ordered=sorted(games.values(),key=lambda e:e["dt"])
   cards=[]
   for i,e in enumerate(ordered,1):
@@ -670,7 +686,7 @@ async def today(u,c,edit=False,page_offset=0):
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await polymarket_display_prices(m)
+     a,b=team_names(m);pa,pb=price_by_pair.get(frozenset((away,home)),(None,None))
      price_map={team_key(a):pa,team_key(b):pb}
      line=team_row(away_name,fmt(price_map.get(away)))+'\n'+team_row(home_name,fmt(price_map.get(home)))
      cards.append((f"{time}  ·  🔴 进行中\n{line}",m.get("id") or ""))
@@ -680,7 +696,7 @@ async def today(u,c,edit=False,page_offset=0):
    else:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
-     a,b=team_names(m);pa,pb=await polymarket_display_prices(m)
+     a,b=team_names(m);pa,pb=price_by_pair.get(frozenset((away,home)),(None,None))
      price_map={team_key(a):pa,team_key(b):pb}
      line=f"{away_name}　{fmt(price_map.get(away))}\n{home_name}　{fmt(price_map.get(home))}"
      cards.append((f"{time}  ·  🕒 未开始\n{line}",m.get("id") or ""))
