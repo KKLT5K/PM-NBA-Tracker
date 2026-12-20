@@ -1,4 +1,4 @@
-import os,json,re,logging,asyncio,aiohttp
+import os,json,re,logging,asyncio,aiohttp,html
 from datetime import datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
 from telegram import BotCommand,Update,InlineKeyboardButton,InlineKeyboardMarkup
@@ -318,7 +318,7 @@ async def rich_reply_detail(message,m,prices,return_day,return_offset=0):
   return await telegram_rich_call("sendRichMessage",payload)
  except Exception as e:
   log.warning("Rich detail send unavailable; using standard Telegram message: %s",e)
-  return await message.reply_text(fallback,reply_markup=markup,disable_web_page_preview=True)
+  return await message.reply_text(fallback,parse_mode="HTML",reply_markup=markup,disable_web_page_preview=True)
 
 
 
@@ -348,15 +348,15 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
- cells=[
-  [{"text":f"{animal_a} {cn(a)}"},{"text":[{"type":"bold","text":fmt(pa)}],"align":"right"}],
-  [{"text":f"{animal_b} {cn(b)}"},{"text":[{"type":"bold","text":fmt(pb)}],"align":"right"}]
- ]
+ # 两队各占一行：队名与赔率同一行并加粗，避免 Rich Message 表格产生大块留白。
+ team_a={"type":"paragraph","text":[{"type":"bold","text":f"{animal_a} {cn(a)}"},"     ",{"type":"bold","text":fmt(pa)}]}
+ team_b={"type":"paragraph","text":[{"type":"bold","text":f"{animal_b} {cn(b)}"},"     ",{"type":"bold","text":fmt(pb)}]}
  volume_text="24小时成交量  $" + f"{m['vol']:,.0f}" + "\n流动性  $" + f"{m['liq']:,.0f}"
  return [
   {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
   {"type":"divider"},
-  {"type":"table","is_compact":True,"cells":cells},
+  team_a,
+  team_b,
   {"type":"divider"},
   {"type":"paragraph","text":volume_text},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
@@ -381,9 +381,15 @@ def detail_fallback(m,prices):
   top="比赛时间暂未公布";state="⚪ 状态待确认"
  if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
- return (f"{top}\n{state}\n\n{aa} {cn(a)}　{fmt(pa)}\n{ab} {cn(b)}　{fmt(pb)}"
-         "\n\n24小时成交量：$" + f"{m['vol']:,.0f}" + "\n流动性：$" + f"{m['liq']:,.0f}"
-         f"\n打开 Polymarket 大盘：https://polymarket.com/event/{m.get('slug','')}")
+ team_a=html.escape(f"{aa} {cn(a)}")
+ team_b=html.escape(f"{ab} {cn(b)}")
+ safe_top=html.escape(top);safe_state=html.escape(state)
+ slug=html.escape(str(m.get("slug","")),quote=True)
+ return (f"<b>{safe_top}</b>\n{safe_state}\n\n"
+         f"<b>{team_a}　{fmt(pa)}</b>\n"
+         f"<b>{team_b}　{fmt(pb)}</b>\n\n"
+         f"24小时成交量：\${m['vol']:,.0f}\n流动性：\${m['liq']:,.0f}\n"
+         f'<a href="https://polymarket.com/event/{slug}">打开 Polymarket 大盘</a>')
 
 def detail_fallback_markup(m,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
@@ -404,7 +410,7 @@ async def rich_edit_detail(message,m,prices,return_day,return_offset):
  except Exception as e:
   if "message is not modified" in str(e).lower():return False
   log.warning("Rich detail edit unavailable; using standard Telegram message: %s",e)
-  await message.edit_text(detail_fallback(m,prices),reply_markup=markup,disable_web_page_preview=True)
+  await message.edit_text(detail_fallback(m,prices),parse_mode="HTML",reply_markup=markup,disable_web_page_preview=True)
   return True
 
 async def rich_edit_schedule(message,blocks,markup,fallback_text):
