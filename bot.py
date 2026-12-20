@@ -88,35 +88,41 @@ async def schedule_source(day,allow_market_fallback=True):
 async def load():
  global MARKETS
  evs=[]
- for closed in ("false",):
+ for closed in ("false","true"):
   try:
-   d=await get(G+"/events",{"tag_id":TAG,"active":"true","closed":closed,"limit":200,"order":"startTime","ascending":"true"})
+   d=await get(G+"/events",{"tag_id":TAG,"active":"true" if closed=="false" else "false","closed":closed,"limit":300,"order":"startTime","ascending":"true"})
    batch=d if isinstance(d,list) else d.get("events",[])
    evs.extend(batch)
   except Exception as e:log.warning("NBA event lookup closed=%s: %s",closed,e)
  if not evs:
   for closed in ("false","true"):
    try:
-    d=await get(G+"/events",{"active":"true","closed":closed,"limit":300,"order":"volume24hr","ascending":"false"})
+    d=await get(G+"/events",{"closed":closed,"limit":300,"order":"volume24hr","ascending":"false"})
     batch=d if isinstance(d,list) else d.get("events",[])
     evs.extend(e for e in batch if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower())
    except Exception as e:log.warning("NBA fallback event lookup: %s",e)
  found={}
  for ev in evs:
-  if ev.get("closed") is True or ev.get("active") is False:continue
   title=ev.get("title") or ev.get("name") or "NBA"
   for m in ev.get("markets",[]) or []:
+   closed=bool(m.get("closed") or ev.get("closed"))
+   if (m.get("active") is False or ev.get("active") is False) and not closed:continue
    q=m.get("question") or m.get("groupItemTitle") or title
-   if m.get("active") is False or m.get("closed") is True:continue
    if EX.search(q):continue
    ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
+   raw_prices=arr(m.get("outcomePrices"))
+   resolved=None
+   if len(out)>=2 and len(raw_prices)>=2:
+    try:
+     p0,p1=float(raw_prices[0]),float(raw_prices[1])
+     if {round(p0,6),round(p1,6)}=={0.0,1.0}:resolved=(p0,p1)
+    except (TypeError,ValueError):pass
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":bool(m.get("closed") or ev.get("closed")),"active":bool(m.get("active",ev.get("active",True)))}
-   if market_is_ended(market):continue
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":closed,"active":bool(m.get("active",ev.get("active",True))),"resolved_prices":resolved}
    found[str(ids[0])]=market
- MARKETS=list(found.values())[:500];log.info("Loaded %d active Polymarket NBA winner markets",len(MARKETS))
+ MARKETS=list(found.values())[:1000];log.info("Loaded %d active/resolved Polymarket NBA winner markets",len(MARKETS))
 
 async def polymarket_display_price(token):
  """Fetch a fresh CLOB order book; never substitute Gamma snapshots."""
@@ -353,13 +359,19 @@ async def today(u,c,edit=False,page_offset=0):
    home_name=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
    live=status in ("inprogress","live")
    if status=="finished":
-    if hs is not None and aws is not None:
-     away_mark="✅" if aws>hs else ("❌" if aws<hs else "➖")
-     home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
-     line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
+    m=market_by_pair.get(frozenset((away,home)))
+    resolved_prices=m.get("resolved_prices") if m else None
+    if m and resolved_prices is not None:
+     a,b=team_names(m)
+     price_map={team_key(a):resolved_prices[0],team_key(b):resolved_prices[1]}
+     pa,pb=price_map.get(away),price_map.get(home)
+     if pa is not None and pb is not None and {round(pa,6),round(pb,6)}=={0.0,1.0}:
+      line=team_row(away_name,fmt(pa))+'\\n'+team_row(home_name,fmt(pb))
+     else:
+      line=team_row(away_name,'待结算')+'\\n'+team_row(home_name,'待结算')
     else:
-     line=team_row(away_name,'比分暂缺')+'\n'+team_row(home_name,'—')
-    cards.append((f"{i:02d}  ·  {time}  ·  🏁 已结束\n{line}",None))
+     line=team_row(away_name,'待结算')+'\\n'+team_row(home_name,'待结算')
+    cards.append((f"{i:02d}  ·  {time}  ·  🏁 已结束\\n{line}",None))
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
