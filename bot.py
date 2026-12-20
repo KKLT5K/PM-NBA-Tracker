@@ -360,7 +360,6 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
- # Telegram Rich Message native compact table: team names left, odds right.
  odds_table={
   "type":"table",
   "is_compact":True,
@@ -375,19 +374,24 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
    ]
   ]
  }
- volume_text="24小时成交量  $" + f"{m['vol']:,.0f}" + "\n流动性  $" + f"{m['liq']:,.0f}"
+ vol="$" + format(m.get("vol") or 0,",.0f")
+ liq="$" + format(m.get("liq") or 0,",.0f")
  return [
+  {"type":"heading","text":"🏀 PM NBA · 比赛详情","size":3},
   {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
   {"type":"divider"},
+  {"type":"heading","text":"即时赔率","size":2},
   odds_table,
   {"type":"divider"},
-  {"type":"paragraph","text":volume_text},
+  {"type":"paragraph","text":[{"type":"bold","text":"24小时成交量"},"\n"+vol]},
+  {"type":"paragraph","text":[{"type":"bold","text":"市场流动性"},"\n"+liq]},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
   {"type":"buttons","buttons":[
    {"text":"🔄 刷新赔率","callback_data":refresh_data,"style":"primary"},
    {"text":"↩️ 返回赛程","callback_data":back_data}
   ]}
  ]
+
 
 def detail_fallback(m,prices):
  a,b=team_names(m)
@@ -408,10 +412,13 @@ def detail_fallback(m,prices):
  team_b=html.escape(f"{ab} {cn(b)}")
  safe_top=html.escape(top);safe_state=html.escape(state)
  slug=html.escape(str(m.get("slug","")),quote=True)
- return (f"<b>{safe_top}</b>\n{safe_state}\n\n"
-         f"<b>{team_a}　{fmt(pa)}</b>\n"
-         f"<b>{team_b}　{fmt(pb)}</b>\n\n"
-         "24小时成交量：$" + format(m.get('vol') or 0, ',.0f') + "\n流动性：$" + format(m.get('liq') or 0, ',.0f') + "\n"
+ return (f"<b>🏀 PM NBA · 比赛详情</b>\n"
+         f"<b>{safe_top}</b>\n{safe_state}\n\n"
+         "<b>即时赔率</b>\n"
+         f"<b>{team_a}</b>　<b>{fmt(pa)}</b>\n"
+         f"<b>{team_b}</b>　<b>{fmt(pb)}</b>\n\n"
+         "<b>24小时成交量</b>\n$" + format(m.get('vol') or 0, ',.0f') + "\n"
+         "<b>市场流动性</b>\n$" + format(m.get('liq') or 0, ',.0f') + "\n\n"
          f'<a href="https://polymarket.com/event/{slug}">打开 Polymarket 大盘</a>')
 
 def detail_fallback_markup(m,return_day,return_offset):
