@@ -366,11 +366,11 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   "cells":[
    [
     {"text":[{"type":"bold","text":f"{animal_a} {cn(a)}"}],"align":"left","valign":"middle"},
-    {"text":[{"type":"bold","text":fmt(pa)}],"align":"right","valign":"middle"}
+    {"text":[{"type":"bold","text":fmt(pa)}],"align":"left","valign":"middle","size":3}
    ],
    [
     {"text":[{"type":"bold","text":f"{animal_b} {cn(b)}"}],"align":"left","valign":"middle"},
-    {"text":[{"type":"bold","text":fmt(pb)}],"align":"right","valign":"middle"}
+    {"text":[{"type":"bold","text":fmt(pb)}],"align":"left","valign":"middle","size":3}
    ]
   ]
  }
