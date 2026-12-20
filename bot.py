@@ -388,7 +388,7 @@ def detail_fallback(m,prices):
  return (f"<b>{safe_top}</b>\n{safe_state}\n\n"
          f"<b>{team_a}　{fmt(pa)}</b>\n"
          f"<b>{team_b}　{fmt(pb)}</b>\n\n"
-         f"24小时成交量：\${m['vol']:,.0f}\n流动性：\${m['liq']:,.0f}\n"
+         "24小时成交量：$" + format(m.get('vol') or 0, ',.0f') + "\n流动性：$" + format(m.get('liq') or 0, ',.0f') + "\n"
          f'<a href="https://polymarket.com/event/{slug}">打开 Polymarket 大盘</a>')
 
 def detail_fallback_markup(m,return_day,return_offset):
