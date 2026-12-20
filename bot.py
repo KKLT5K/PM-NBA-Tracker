@@ -356,12 +356,16 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
  # 每队一行：队名在左、赔率紧随其后；标题字号让赔率突出。
+ gap_a="　"*max(1,5-len(cn(a)))
+ gap_b="　"*max(1,5-len(cn(b)))
  row_a={"type":"heading","size":2,"text":[
-  f"{animal_a} {cn(a)}　",
+  f"{animal_a} {cn(a)}",
+  gap_a,
   {"type":"bold","text":fmt(pa)}
  ]}
  row_b={"type":"heading","size":2,"text":[
-  f"{animal_b} {cn(b)}　",
+  f"{animal_b} {cn(b)}",
+  gap_b,
   {"type":"bold","text":fmt(pb)}
  ]}
  vol="$"+format(m.get("vol") or 0,",.0f")
@@ -395,8 +399,10 @@ def detail_fallback(m,prices):
   top="比赛时间暂未公布";state="⚪ 状态待确认"
  if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
- team_a=html.escape(f"{aa} {cn(a)}")
- team_b=html.escape(f"{ab} {cn(b)}")
+ gap_a="　"*max(1,5-len(cn(a)))
+ gap_b="　"*max(1,5-len(cn(b)))
+ team_a=html.escape(f"{aa} {cn(a)}"+gap_a)
+ team_b=html.escape(f"{ab} {cn(b)}"+gap_b)
  slug=html.escape(str(m.get("slug","")),quote=True)
  return (f"<b>🏀 PM NBA · 详情</b>\n"
          f"<b>{html.escape(top)}</b> · 北京时间 · {html.escape(state)}\n"
