@@ -346,17 +346,44 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
- cells=[
-  [{"text":f"{animal_a} {cn(a)}"},{"text":[{"type":"bold","text":fmt(pa)}],"align":"right"}],
-  [{"text":f"{animal_b} {cn(b)}"},{"text":[{"type":"bold","text":fmt(pb)}],"align":"right"}]
+ meta_a=LIVE_PRICE_META.get(str(m.get("yes") or "")) or {}
+ meta_b=LIVE_PRICE_META.get(str(m.get("no") or "")) or {}
+ def probability(value):
+  return "—" if value is None else f"{value*100:.1f}%"
+ def quote(value):
+  return "—" if value is None else fmt(value)
+ team_cells=[[
+  {"text":[{"type":"bold","text":f"{animal_a} {cn(a)}"},{"text":"\n"},{"type":"bold","text":fmt(pa)},{"text":f"\n胜出概率 {probability(pa)}"}],"align":"center"},
+  {"text":[{"type":"bold","text":f"{animal_b} {cn(b)}"},{"text":"\n"},{"type":"bold","text":fmt(pb)},{"text":f"\n胜出概率 {probability(pb)}"}],"align":"center"}
+ ]]
+ quote_rows=[
+  [{"text":"球队","is_header":True},{"text":"最佳买价","is_header":True,"align":"right"},{"text":"最佳卖价","is_header":True,"align":"right"}],
+  [{"text":f"{animal_a} {cn(a)}"},{"text":quote(meta_a.get("bid")),"align":"right"},{"text":quote(meta_a.get("ask")),"align":"right"}],
+  [{"text":f"{animal_b} {cn(b)}"},{"text":quote(meta_b.get("bid")),"align":"right"},{"text":quote(meta_b.get("ask")),"align":"right"}]
  ]
- volume_text="24小时成交量  $" + f"{m['vol']:,.0f}" + "\n流动性  $" + f"{m['liq']:,.0f}"
+ spread_text="—" if pa is None or pb is None else f"{abs(pa-pb)*100:.1f}¢"
+ fetched=max([str(x.get("fetched_at") or "") for x in (meta_a,meta_b)] or [""])
+ if fetched:
+  try:
+   refreshed=datetime.fromisoformat(fetched).astimezone(ZoneInfo("Asia/Shanghai")).strftime("%H:%M:%S")
+  except Exception:refreshed=fetched
+ else:refreshed="—"
+ volume=f"{float(m.get('vol') or 0):,.0f}"
+ liquidity=f"{float(m.get('liq') or 0):,.0f}"
  return [
+  {"type":"heading","text":"🏀 PM NBA · 详细赔率","size":3},
   {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
   {"type":"divider"},
-  {"type":"table","is_compact":True,"cells":cells},
+  {"type":"table","is_compact":True,"is_bordered":True,"cells":team_cells},
   {"type":"divider"},
-  {"type":"paragraph","text":volume_text},
+  {"type":"heading","text":"📊 市场数据","size":2},
+  {"type":"paragraph","text":f"24小时成交量：\u0024{volume}"},
+  {"type":"paragraph","text":f"流动性：\u0024{liquidity}"},
+  {"type":"paragraph","text":f"双方赔率差：{spread_text}"},
+  {"type":"divider"},
+  {"type":"heading","text":"📖 CLOB 实时盘口","size":2},
+  {"type":"table","is_compact":True,"is_bordered":True,"cells":quote_rows},
+  {"type":"paragraph","text":f"数据源：Polymarket CLOB\n最近获取：北京时间 {refreshed}"},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
   {"type":"buttons","buttons":[
    {"text":"🔄 刷新赔率","callback_data":refresh_data,"style":"primary"},
@@ -379,9 +406,22 @@ def detail_fallback(m,prices):
   top="比赛时间暂未公布";state="⚪ 状态待确认"
  if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
- return (f"{top}\n{state}\n\n{aa} {cn(a)}　{fmt(pa)}\n{ab} {cn(b)}　{fmt(pb)}"
-         "\n\n24小时成交量：$" + f"{m['vol']:,.0f}" + "\n流动性：$" + f"{m['liq']:,.0f}"
-         f"\n打开 Polymarket 大盘：https://polymarket.com/event/{m.get('slug','')}")
+ ma=LIVE_PRICE_META.get(str(m.get("yes") or "")) or {}
+ mb=LIVE_PRICE_META.get(str(m.get("no") or "")) or {}
+ def quote(value):return "—" if value is None else fmt(value)
+ spread="—" if pa is None or pb is None else f"{abs(pa-pb)*100:.1f}¢"
+ times=[str(x.get("fetched_at") or "") for x in (ma,mb) if x.get("fetched_at")]
+ refreshed=max(times) if times else "—"
+ return (f"🏀 PM NBA · 详细赔率\n{top}\n{state}\n\n"
+         f"{aa} {cn(a)}\n**{fmt(pa)}** · 胜出概率 {'—' if pa is None else f'{pa*100:.1f}%'}\n\n"
+         f"{ab} {cn(b)}\n**{fmt(pb)}** · 胜出概率 {'—' if pb is None else f'{pb*100:.1f}%'}\n\n"
+         "📊 市场数据\n24小时成交量：\u0024"+f"{float(m.get('vol') or 0):,.0f}"
+         +"\n流动性：\u0024"+f"{float(m.get('liq') or 0):,.0f}"
+         +f"\n双方赔率差：{spread}\n\n📖 CLOB 实时盘口"
+         +f"\n{aa} {cn(a)}：买 {quote(ma.get('bid'))} / 卖 {quote(ma.get('ask'))}"
+         +f"\n{ab} {cn(b)}：买 {quote(mb.get('bid'))} / 卖 {quote(mb.get('ask'))}"
+         +f"\n数据源：Polymarket CLOB\n最近获取：{refreshed}"
+         +f"\n\n打开 Polymarket 大盘：https://polymarket.com/event/{m.get('slug','')}")
 
 def detail_fallback_markup(m,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
