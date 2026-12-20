@@ -603,6 +603,59 @@ async def refresh(u,c):
   log.exception("market odds refresh failed")
   await q.answer("⚠️ 刷新失败")
 
+
+WIDGET_DEMO_HTML = """<div class="wrap">
+<div class="top"><div><small>PM NBA · MATCH MARKET</small><h2>比赛详情</h2></div><span class="status">● 未开始</span></div>
+<p class="time">12月20日 10:00 · 北京时间</p>
+<div class="teams">
+<section><div class="animal">🐷</div><b>湖人</b><strong class="blue">35¢</strong><small>胜出概率 35%</small></section>
+<section><div class="animal">🐑</div><b>掘金</b><strong class="red">66¢</strong><small>胜出概率 66%</small></section>
+</div>
+<h3>市场数据</h3>
+<div class="stats">
+<div><small>24小时成交量</small><b>$128,430</b></div><div><small>市场流动性</small><b>$84,210</b></div>
+<div><small>最佳买价</small><b>34¢</b></div><div><small>最佳卖价</small><b>36¢</b></div>
+<div><small>买卖价差</small><b>2¢</b></div><div><small>数据来源</small><b>Polymarket CLOB</b></div>
+</div>
+<p class="foot">更新时间：演示数据 · 非实时</p>
+<button onclick="TelegramWidget.openLink('https://polymarket.com/')">打开 PM 市场 ↗</button>
+<p class="note">这是视觉预览，示例赔率不是实时行情。</p>
+</div>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:12px;font-family:system-ui,sans-serif;color:var(--tg-theme-text-color);background:var(--tg-theme-bg-color)}
+.top{display:flex;justify-content:space-between;align-items:center}small{font-size:10px;color:var(--tg-theme-hint-color)}
+h2{font-size:20px;margin:3px 0 0}.status{font-size:11px;padding:6px 9px;border-radius:18px;background:var(--tg-theme-secondary-bg-color);color:var(--tg-theme-accent-text-color)}
+.time{font-size:12px;color:var(--tg-theme-hint-color);margin:10px 0 13px}
+.teams{display:grid;grid-template-columns:1fr 1fr;gap:9px}.teams section{text-align:center;padding:12px 5px;border-radius:13px;background:var(--tg-theme-secondary-bg-color);border:1px solid var(--tg-theme-section-separator-color);min-width:0}
+.animal{font-size:24px}.teams b{display:block;font-size:14px;margin-top:4px}.teams strong{display:block;font-size:29px;margin-top:7px;letter-spacing:-1px}.teams section small{display:block;margin-top:2px}
+.blue{color:var(--tg-theme-link-color)}.red{color:var(--tg-theme-accent-text-color)}
+h3{font-size:13px;margin:15px 0 7px}.stats{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;border-top:1px solid var(--tg-theme-section-separator-color)}
+.stats div{display:flex;flex-direction:column;gap:3px;padding:8px 0;border-bottom:1px solid var(--tg-theme-section-separator-color);min-width:0}
+.stats b{font-size:13px}.foot{font-size:10px;color:var(--tg-theme-hint-color);margin:10px 0}
+button{width:100%;border:0;border-radius:9px;padding:10px;background:var(--tg-theme-button-color);color:var(--tg-theme-button-text-color);font:600 13px system-ui}
+.note{text-align:center;font-size:9px;color:var(--tg-theme-hint-color);margin:8px 0 0}
+</style>"""
+
+async def widget_demo(u,c):
+    """Send an isolated static HTML Widget preview; existing bot flows are unchanged."""
+    try:
+        html_bytes = WIDGET_DEMO_HTML.encode("utf-8")
+        import zlib
+        compressed_size = len(zlib.compress(html_bytes, 9))
+        if len(html_bytes) > 32768 or compressed_size > 4096:
+            raise ValueError(f"Widget size limit exceeded: html={len(html_bytes)}, compressed={compressed_size}")
+        payload = {"chat_id": u.effective_chat.id, "html": WIDGET_DEMO_HTML,
+                   "caption": "🏀 PM NBA · 详细赔率页面原型（演示数据，非实时）"}
+        async with HTTP.post(f"https://api.telegram.org/bot{TOKEN}/sendWidget", json=payload) as response:
+            result = await response.json()
+            if not result.get("ok"):
+                raise RuntimeError(result.get("description", "Telegram sendWidget failed"))
+        log.info("HTML Widget demo sent chat_id=%s message_id=%s html_bytes=%s compressed_bytes=%s",
+                 u.effective_chat.id, result.get("result", {}).get("message_id"), len(html_bytes), compressed_size)
+    except Exception:
+        log.exception("HTML Widget demo send failed")
+        await u.effective_message.reply_text("Widget 预览发送失败，请稍后重试；原有机器人功能不受影响。")
+
 async def init(app):
  global HTTP
  HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
@@ -610,13 +663,13 @@ async def init(app):
   BotCommand("start","打开控制面板"),
   BotCommand("today","查看今日赛程"),
   BotCommand("tomorrow","查看明日赛程"),
-  BotCommand("help","查看使用帮助"),
+  BotCommand("help","查看使用帮助"),\n  BotCommand("widgetdemo","查看 HTML 赔率卡片原型"),
  ])
 async def shutdown(app):
  if HTTP:await HTTP.close()
 def main():
  if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
  app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
- app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CallbackQueryHandler(panel_action,pattern=r"^p:"));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
+ app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CommandHandler("widgetdemo",widget_demo));app.add_handler(CallbackQueryHandler(panel_action,pattern=r"^p:"));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
  app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh_live,pattern=r"^g:"));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
 if __name__=="__main__":main()
