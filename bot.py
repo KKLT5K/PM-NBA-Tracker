@@ -702,7 +702,7 @@ async def today(u,c,edit=False,page_offset=0):
    else:body=f"🏀 今日赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    rows=[]
    if off+6<len(cards):rows.append([InlineKeyboardButton("下一页",callback_data=f"p:today:{off+6}")])
-   rows.append([InlineKeyboardButton("刷新",callback_data=f"p:refresh:today:{off}",style="primary")])
+   rows.append([InlineKeyboardButton("刷新",callback_data=f"p:refresh:today:{off}")])
    rows.append([InlineKeyboardButton("返回",callback_data="p:home")])
    markup=InlineKeyboardMarkup(rows)
    blocks=schedule_rich_blocks(day,"今日",off,part,len(cards))
@@ -846,7 +846,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    rows=[]
    if off+6<len(cards):rows.append([InlineKeyboardButton("下一页",callback_data=f"p:tomorrow:{off+6}")])
-   rows.append([InlineKeyboardButton("刷新",callback_data=f"p:refresh:tomorrow:{off}",style="primary")])
+   rows.append([InlineKeyboardButton("刷新",callback_data=f"p:refresh:tomorrow:{off}")])
    rows.append([InlineKeyboardButton("返回",callback_data="p:home")])
    markup=InlineKeyboardMarkup(rows)
    blocks=schedule_rich_blocks(day,label,off,part,len(cards))
