@@ -663,7 +663,8 @@ async def init(app):
   BotCommand("start","打开控制面板"),
   BotCommand("today","查看今日赛程"),
   BotCommand("tomorrow","查看明日赛程"),
-  BotCommand("help","查看使用帮助"),\n  BotCommand("widgetdemo","查看 HTML 赔率卡片原型"),
+  BotCommand("help","查看使用帮助"),
+  BotCommand("widgetdemo","查看 HTML 赔率卡片原型"),
  ])
 async def shutdown(app):
  if HTTP:await HTTP.close()
