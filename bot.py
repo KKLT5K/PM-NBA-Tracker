@@ -478,7 +478,10 @@ async def panel_action(u,c):
     class PanelUpdate: pass
     fake=PanelUpdate();fake.message=q.message
     result=await (today(fake,c,edit=True,page_offset=return_offset) if return_day=="today" else show_day(fake,1,edit=True,page_offset=return_offset))
-    if result is False:await q.answer("⚠️ 返回赛程失败，请重新查询",show_alert=True)
+    if result is False:
+     fallback=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
+     await q.message.edit_text("⚠️ 原赛程暂时无法恢复，但已退出比赛详情。请选择继续查询：",reply_markup=fallback)
+     await q.answer("已退出详情页")
     else:await q.answer("已返回原赛程")
     return
    if len(parts)==5 and parts[1]=="refresh":
