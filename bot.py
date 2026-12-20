@@ -413,8 +413,8 @@ def detail_fallback(m,prices):
  times=[str(x.get("fetched_at") or "") for x in (ma,mb) if x.get("fetched_at")]
  refreshed=max(times) if times else "—"
  return (f"🏀 PM NBA · 详细赔率\n{top}\n{state}\n\n"
-         f"{aa} {cn(a)}\n**{fmt(pa)}** · 胜出概率 {'—' if pa is None else f'{pa*100:.1f}%'}\n\n"
-         f"{ab} {cn(b)}\n**{fmt(pb)}** · 胜出概率 {'—' if pb is None else f'{pb*100:.1f}%'}\n\n"
+         f"{aa} {cn(a)}\n{fmt(pa)} · 胜出概率 {'—' if pa is None else f'{pa*100:.1f}%'}\n\n"
+         f"{ab} {cn(b)}\n{fmt(pb)} · 胜出概率 {'—' if pb is None else f'{pb*100:.1f}%'}\n\n"
          "📊 市场数据\n24小时成交量：\u0024"+f"{float(m.get('vol') or 0):,.0f}"
          +"\n流动性：\u0024"+f"{float(m.get('liq') or 0):,.0f}"
          +f"\n双方赔率差：{spread}\n\n📖 CLOB 实时盘口"
