@@ -16,7 +16,7 @@ def build_widget_html(data=None):
         "event_url": "https://polymarket.com/"
     }
     fields = {
-        "STATUS": "● " + str(data.get("status", "未开始")),
+        "STATUS": str(data.get("status", "未开始")),
         "TIME": data.get("time", "—"), "AWAY_ANIMAL": data.get("away_animal", "❔"),
         "AWAY": data.get("away", "客队"), "AWAY_PRICE": data.get("away_price", "—"),
         "AWAY_PROB": data.get("away_prob", "—"), "HOME_ANIMAL": data.get("home_animal", "❔"),
