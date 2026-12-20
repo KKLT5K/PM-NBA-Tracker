@@ -303,10 +303,15 @@ def schedule_rich_blocks(day,label,offset,part,total):
   lines=[line.strip() for line in str(raw).splitlines() if line.strip()]
   head=lines[0] if lines else ""
   pieces=[x.strip() for x in head.split("·")]
-  game_time=pieces[0] if pieces else ""
-  state=pieces[1] if len(pieces)>1 else ""
+  if len(pieces)>=3:
+   shichen=pieces[0]
+   game_time=pieces[1]
+   state=pieces[2]
+  else:
+   game_time=pieces[0] if pieces else ""
+   state=pieces[1] if len(pieces)>1 else ""
+   shichen=shichen_label(game_time)
   state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip()
-  shichen=shichen_label(game_time)
   time_text=f"{shichen} · {game_time} · {state}" if state and shichen else (f"{game_time} · {state}" if state else game_time)
   blocks.append({"type":"paragraph","text":{"type":"bold","text":time_text}})
   if len(lines)>1:blocks.append(team_row(lines[1]))
