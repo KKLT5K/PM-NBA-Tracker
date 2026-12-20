@@ -386,7 +386,7 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   {"type":"paragraph","text":[{"type":"bold","text":"24小时成交量"},"\n"+vol]},
   {"type":"paragraph","text":[{"type":"bold","text":"市场流动性"},"\n"+liq]},
   {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
-  {"type":"buttons","buttons":[
+  {"type":"buttons","align":"center","buttons":[
    {"text":"🔄 刷新赔率","callback_data":refresh_data,"style":"primary"},
    {"text":"↩️ 返回赛程","callback_data":back_data}
   ]}
