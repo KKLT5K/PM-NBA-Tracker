@@ -60,8 +60,21 @@ def team_key(s):
 ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
 def market_is_ended(m):
- # 只按 Polymarket 的真实市场结束状态过滤；不能用开赛已过几小时推断比赛结束。
+ # Polymarket 明确关闭/下架的市场视为结束。
  return bool(m.get("closed")) or m.get("active") is False
+
+def schedule_game_is_finished(m,prices,now):
+ # 先尊重 Polymarket 明确的结束状态；若市场仍标记 active，
+ # 只有开赛至少 165 分钟且双方 CLOB 均无有效赔率时才判定结束。
+ # 单纯盘口暂缺或比赛刚开赛，绝不据此删除比赛。
+ if market_is_ended(m):return True
+ if not m or not prices or len(prices)<2:return False
+ if prices[0] is not None or prices[1] is not None:return False
+ try:
+  dt=datetime.fromisoformat(str(m.get("start_at") or "").replace("Z","+00:00"))
+  if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+  return now-dt.astimezone(now.tzinfo)>=timedelta(minutes=165)
+ except Exception:return False
 async def schedule_source(day,allow_market_fallback=True):
  # 赛程唯一数据源：Polymarket Gamma 市场；不请求任何第三方体育赛程或比分接口。
  tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);events={}
@@ -76,10 +89,8 @@ async def schedule_source(day,allow_market_fallback=True):
   if dt.date()!=day:continue
   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
-  if m.get("closed"):status="finished"
-  elif now<dt:status=""
-  elif now<=dt+timedelta(hours=4):status="inprogress"
-  else:status="finished"
+  if market_is_ended(m):continue
+  status="" if now<dt else "inprogress"
   events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None}
  if events:log.info("Loaded %d Polymarket NBA markets for Beijing date %s",len(events),day)
  else:log.info("No Polymarket NBA markets for Beijing date %s",day)
@@ -758,12 +769,12 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
     dt=dt.astimezone(tz)
    except Exception:continue
-   if dt.date()!=day:continue
+   if dt.date()!=day or market_is_ended(m):continue
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
    # Reject non-team markets (e.g. odd/even) before they can become schedule rows.
    if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
    if pair not in official:
-    official[pair]={"home":kb,"away":ka,"dt":dt,"status":("finished" if (m.get("closed") or (datetime.now(tz)-dt)>timedelta(hours=3)) else ("inprogress" if datetime.now(tz)>dt else "")),"home_score":None,"away_score":None}
+    official[pair]={"home":kb,"away":ka,"dt":dt,"status":("inprogress" if datetime.now(tz)>dt else ""),"home_score":None,"away_score":None}
   if not official:
    if edit:return False
    await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
@@ -780,7 +791,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    await u.message.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
   label="今日" if day_offset==0 else "明日"
-  header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场（包含已结束比赛）",""]
+  header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场",""]
   sem=asyncio.Semaphore(6)
   async def get_prices(m):
    if not m:return (None,None)
@@ -793,6 +804,15 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
      return (None,None)
   vals=await asyncio.gather(*(get_prices(g["m"]) for g in games),return_exceptions=True)
   vals=[(None,None) if isinstance(v,BaseException) else v for v in vals]
+  # 过滤已结束比赛：先看 Polymarket 状态；盘口双方都空且已开赛 165 分钟以上时作为结算后兜底。
+  checked_now=datetime.now(tz)
+  visible=[(g,v) for g,v in zip(games,vals) if not schedule_game_is_finished(g.get("m"),v,checked_now)]
+  games=[g for g,v in visible]
+  vals=[v for g,v in visible]
+  if not games:
+   if edit:return False
+   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有未结束的 NBA 比赛。")
+   return False
   cards=[]
   for i,(g,pv) in enumerate(zip(games,vals),1):
    e=g["event"];m=g["m"];home=e["home"];away=e["away"]
