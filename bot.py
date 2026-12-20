@@ -343,14 +343,14 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
   dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
-  top=f"{dt.month}月{dt.day}日 {weekdays[dt.weekday()]} · {dt.strftime('%H:%M')}（北京时间）"
+  top=f"{dt.month}/{dt.day} {weekdays[dt.weekday()]} {dt.strftime('%H:%M')}"
  except Exception:
   top="比赛时间暂未公布"
   dt=None
  if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):
   state="🏁 已结束"
  elif pa is None and pb is None:
-  state="⚪ 盘口暂不可用（可能已结算）"
+  state="⚪ 盘口暂不可用"
  elif dt is not None:
   state="🕒 未开始" if dt>datetime.now(ZoneInfo("Asia/Shanghai")) else "🔴 正在进行"
  else:
@@ -360,30 +360,31 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
  refresh_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"
  back_data=f"p:detail:back:{return_day}:{int(return_offset)}"
- odds_blocks=[
-  {"type":"paragraph","text":[{"type":"bold","text":f"{animal_a} {cn(a)}"}]},
-  {"type":"heading","text":fmt(pa),"size":1},
-  {"type":"paragraph","text":[{"type":"bold","text":f"{animal_b} {cn(b)}"}]},
-  {"type":"heading","text":fmt(pb),"size":1}
- ]
- vol="$" + format(m.get("vol") or 0,",.0f")
- liq="$" + format(m.get("liq") or 0,",.0f")
+ # 每队一行：队名在左、赔率紧随其后；标题字号让赔率突出。
+ row_a={"type":"heading","size":2,"text":[
+  f"{animal_a} {cn(a)}　",
+  {"type":"bold","text":fmt(pa)}
+ ]}
+ row_b={"type":"heading","size":2,"text":[
+  f"{animal_b} {cn(b)}　",
+  {"type":"bold","text":fmt(pb)}
+ ]}
+ vol="$"+format(m.get("vol") or 0,",.0f")
+ liq="$"+format(m.get("liq") or 0,",.0f")
  return [
-  {"type":"heading","text":"🏀 PM NBA · 比赛详情","size":3},
-  {"type":"paragraph","text":[{"type":"bold","text":top},"\n"+state]},
-  {"type":"divider"},
-  {"type":"heading","text":"即时赔率","size":2},
-  *odds_blocks,
-  {"type":"divider"},
-  {"type":"paragraph","text":[{"type":"bold","text":"24小时成交量"},"\n"+vol]},
-  {"type":"paragraph","text":[{"type":"bold","text":"市场流动性"},"\n"+liq]},
-  {"type":"paragraph","text":[{"type":"url","text":"打开 Polymarket 大盘","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
+  {"type":"heading","text":"🏀 PM NBA · 详情","size":3},
+  {"type":"paragraph","text":[{"type":"bold","text":top}," · 北京时间\n",state]},
+  {"type":"heading","text":"即时赔率","size":3},
+  row_a,
+  row_b,
+  {"type":"paragraph","text":[{"type":"bold","text":"24小时成交量"},"  "+vol]},
+  {"type":"paragraph","text":[{"type":"bold","text":"市场流动性"},"  "+liq]},
+  {"type":"paragraph","text":[{"type":"url","text":"打开 PM 市场","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
   {"type":"buttons","align":"center","buttons":[
-   {"text":"🔄 刷新赔率","callback_data":refresh_data,"style":"primary"},
-   {"text":"↩️ 返回赛程","callback_data":back_data}
+   {"text":"↻ 刷新","callback_data":refresh_data,"style":"primary"},
+   {"text":"↩ 返回","callback_data":back_data}
   ]}
  ]
-
 
 def detail_fallback(m,prices):
  a,b=team_names(m)
@@ -394,7 +395,7 @@ def detail_fallback(m,prices):
   if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
   dt=dt.astimezone(ZoneInfo("Asia/Shanghai"))
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
-  top=f"{dt.month}月{dt.day}日 {weekdays[dt.weekday()]} · {dt.strftime('%H:%M')}（北京时间）"
+  top=f"{dt.month}/{dt.day} {weekdays[dt.weekday()]} {dt.strftime('%H:%M')}"
   state="🕒 未开始" if dt>datetime.now(ZoneInfo("Asia/Shanghai")) else "🔴 正在进行"
  except Exception:
   top="比赛时间暂未公布";state="⚪ 状态待确认"
@@ -402,16 +403,15 @@ def detail_fallback(m,prices):
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
  team_a=html.escape(f"{aa} {cn(a)}")
  team_b=html.escape(f"{ab} {cn(b)}")
- safe_top=html.escape(top);safe_state=html.escape(state)
  slug=html.escape(str(m.get("slug","")),quote=True)
- return (f"<b>🏀 PM NBA · 比赛详情</b>\n"
-         f"<b>{safe_top}</b>\n{safe_state}\n\n"
+ return (f"<b>🏀 PM NBA · 详情</b>\n"
+         f"<b>{html.escape(top)}</b> · 北京时间\n{html.escape(state)}\n\n"
          "<b>即时赔率</b>\n"
-         f"<b>{team_a}</b>　<b>{fmt(pa)}</b>\n"
-         f"<b>{team_b}</b>　<b>{fmt(pb)}</b>\n\n"
-         "<b>24小时成交量</b>\n$" + format(m.get('vol') or 0, ',.0f') + "\n"
-         "<b>市场流动性</b>\n$" + format(m.get('liq') or 0, ',.0f') + "\n\n"
-         f'<a href="https://polymarket.com/event/{slug}">打开 Polymarket 大盘</a>')
+         f"{team_a}　<b>{fmt(pa)}</b>\n"
+         f"{team_b}　<b>{fmt(pb)}</b>\n\n"
+         "<b>24小时成交量</b>  $" + format(m.get('vol') or 0, ',.0f') + "\n"
+         "<b>市场流动性</b>  $" + format(m.get('liq') or 0, ',.0f') + "\n"
+         f'<a href="https://polymarket.com/event/{slug}">打开 PM 市场</a>')
 
 def detail_fallback_markup(m,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
