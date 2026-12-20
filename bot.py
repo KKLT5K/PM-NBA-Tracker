@@ -64,11 +64,11 @@ def market_is_ended(m):
  return bool(m.get("closed")) or m.get("active") is False
 
 def schedule_game_is_finished(m,prices,now,start_at=None):
- # Polymarket 明确关闭时立即过滤；结算后 CLOB 双边空盘时，
- # 使用赛程事件时间判断，不能依赖 m 是否成功匹配到市场。
+ # Polymarket 明确关闭时立即过滤。
+ # 若赛事没有匹配到 PM 市场，或 CLOB 双边均无有效报价，
+ # 开赛超过 165 分钟后从赛程隐藏，避免已结束比赛长期显示“进行中/—”。
  if m and market_is_ended(m):return True
- if not prices or len(prices)<2:return False
- if prices[0] is not None or prices[1] is not None:return False
+ if m and prices and len(prices)>=2 and (prices[0] is not None or prices[1] is not None):return False
  try:
   raw=start_at or (m.get("start_at") if m else "")
   dt=datetime.fromisoformat(str(raw or "").replace("Z","+00:00"))
