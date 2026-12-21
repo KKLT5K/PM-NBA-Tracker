@@ -60,6 +60,18 @@ def team_key(s):
 
 ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
+TEAM_LOGO_IDS={
+ "knicks":"5193085484905044587","raptors":"5192726537308249898","nets":"5192977002621087205","76ers":"5192933692170875333","celtics":"5192669478667725704",
+ "cavaliers":"5192942883400883639","pistons":"5192712793412901855","pacers":"5192669628991576001","bucks":"5193184496786121560","bulls":"5192731888837502691",
+ "hawks":"5192802296236385682","hornets":"5192871986375729469","heat":"5192765651575416195","magic":"5193212783440730670","wizards":"5192706252177711974",
+ "nuggets":"5192755678661352150","timberwolves":"5190420908669442290","trail blazers":"5192987624075207316","jazz":"5190509449420250139","thunder":"5193192927806921851",
+ "warriors":"5192790420651811746","clippers":"5192985936153059836","lakers":"5192850588848659409","suns":"5192731652614299581","kings":"5192974528719921094",
+ "mavericks":"5192967137081202601","grizzlies":"5192738872454326350","spurs":"5192944446768981637","rockets":"5193135229216266779","pelicans":"5192830454041977088"
+}
+def logo_rich_text(key):
+ logo_id=TEAM_LOGO_IDS.get(key)
+ return {"type":"custom_emoji","custom_emoji_id":logo_id,"alternative_text":"🏀"} if logo_id else "🏀"
+
 def market_is_ended(m):
  # Polymarket 明确关闭/下架的市场视为结束。
  return bool(m.get("closed")) or m.get("active") is False
@@ -289,8 +301,9 @@ def schedule_rich_blocks(day,label,offset,part,total):
   key=team_key(team)
   # 以四字队名「凯尔特人」后的赔率起点为基准：四字留1格，三字留2格，二字留3格。
   gap="　"*max(1,5-len(team))
+  button_text=[animal+" ",logo_rich_text(key)," "+team]
   return {"type":"heading","size":2,"text":[
-   {"type":"button","button":{"text":full_name,"callback_data":f"p:team:{key}:{day_kind}:{offset}","style":"link"}},
+   {"type":"button","button":{"text":button_text,"callback_data":f"p:team:{key}:{day_kind}:{offset}","style":"link"}},
    gap,
    {"type":"bold","text":price}
   ]}
@@ -371,13 +384,14 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  # 每队一行：队名在左、赔率紧随其后；标题字号让赔率突出。
  gap_a="　"*max(1,5-len(cn(a)))
  gap_b="　"*max(1,5-len(cn(b)))
+ key_a=team_key(a);key_b=team_key(b)
  row_a={"type":"heading","size":2,"text":[
-  f"{animal_a} {cn(a)}",
+  animal_a+" ",logo_rich_text(key_a)," "+cn(a),
   gap_a,
   {"type":"bold","text":""+fmt(pa)}
  ]}
  row_b={"type":"heading","size":2,"text":[
-  f"{animal_b} {cn(b)}",
+  animal_b+" ",logo_rich_text(key_b)," "+cn(b),
   gap_b,
   {"type":"bold","text":""+fmt(pb)}
  ]}
@@ -963,16 +977,14 @@ async def refresh(u,c):
 async def load_team_logo_pack():
  global TEAM_LOGO_STICKERS,TEAM_LOGO_PACK_ERROR
  try:
-  pack=await telegram_rich_call("getStickerSet",{"name":"team_logos3_by_customemojibulkuploadbot"})
-  TEAM_LOGO_STICKERS=pack.get("stickers",[]) or []
+  ids=list(TEAM_LOGO_IDS.values())
+  stickers=await telegram_rich_call("getCustomEmojiStickers",{"custom_emoji_ids":ids})
+  TEAM_LOGO_STICKERS=stickers or []
   TEAM_LOGO_PACK_ERROR=""
-  log.info("NBA custom emoji pack loaded: %d stickers",len(TEAM_LOGO_STICKERS))
-  for index,sticker in enumerate(TEAM_LOGO_STICKERS,1):
-   log.info("NBA_LOGO_PACK_ITEM index=%d emoji=%s custom_emoji_id=%s file_unique_id=%s",
-    index,sticker.get("emoji"),sticker.get("custom_emoji_id"),sticker.get("file_unique_id"))
+  log.info("NBA team logo emoji IDs validated: %d/%d",len(TEAM_LOGO_STICKERS),len(ids))
  except Exception as e:
   TEAM_LOGO_PACK_ERROR=str(e)
-  log.exception("Unable to load Telegram NBA team logo emoji pack")
+  log.warning("NBA team logo emoji validation unavailable; using fallback icons: %s",e)
 
 async def init(app):
  global HTTP
