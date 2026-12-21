@@ -965,7 +965,7 @@ async def refresh(u,c):
 async def init(app):
  global HTTP
  HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
-  await app.bot.set_my_commands([
+ await app.bot.set_my_commands([
   BotCommand("start","打开控制面板"),
   BotCommand("today","查看今日赛程"),
   BotCommand("tomorrow","查看明日赛程"),
