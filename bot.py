@@ -960,49 +960,24 @@ async def refresh(u,c):
   log.exception("market odds refresh failed")
   await q.answer("⚠️ 刷新失败")
 
-async def logopack(u,c):
+async def load_team_logo_pack():
  global TEAM_LOGO_STICKERS,TEAM_LOGO_PACK_ERROR
- if not TEAM_LOGO_STICKERS:
-  try:
-   pack=await telegram_rich_call("getStickerSet",{"name":"team_logos3_by_customemojibulkuploadbot"})
-   TEAM_LOGO_STICKERS=pack.get("stickers",[]) or []
-   TEAM_LOGO_PACK_ERROR=""
-   log.info("NBA custom emoji pack loaded: %d stickers",len(TEAM_LOGO_STICKERS))
-   for index,sticker in enumerate(TEAM_LOGO_STICKERS,1):
-    log.info("NBA_LOGO_PACK_ITEM index=%d emoji=%s custom_emoji_id=%s unique=%s",
-     index,sticker.get("emoji"),sticker.get("custom_emoji_id"),sticker.get("file_unique_id"))
-  except Exception as e:
-   TEAM_LOGO_PACK_ERROR=str(e)
-   log.exception("Unable to load Telegram NBA team logo emoji pack")
- if not TEAM_LOGO_STICKERS:
-  await u.message.reply_text("暂时无法读取 NBA 队徽表情包：" + (TEAM_LOGO_PACK_ERROR or "表情包为空"))
-  return
- # Send actual Telegram custom-emoji entities, numbered in pack order for visual identification.
- stickers=TEAM_LOGO_STICKERS[:60]
- text_parts=[];entities=[];offset=0
- for index,sticker in enumerate(stickers,1):
-  alt=sticker.get("emoji") or "🏀"
-  prefix=f"{index:02d} "
-  text_parts.append(prefix+alt)
-  alt_offset=offset+len(prefix.encode("utf-16-le"))//2
-  entities.append({"type":"custom_emoji","offset":alt_offset,
-   "length":len(alt.encode("utf-16-le"))//2,
-   "custom_emoji_id":str(sticker.get("custom_emoji_id") or "")})
-  offset+=len((prefix+alt+"\n").encode("utf-16-le"))//2
- text="\n".join(text_parts)
- entities=[e for e in entities if e["custom_emoji_id"]]
- if not entities:
-  await u.message.reply_text("已读取表情包，但 Telegram 没有返回可用的 custom_emoji_id。")
-  return
  try:
-  await telegram_rich_call("sendMessage",{"chat_id":u.effective_chat.id,"text":text,"entities":entities})
+  pack=await telegram_rich_call("getStickerSet",{"name":"team_logos3_by_customemojibulkuploadbot"})
+  TEAM_LOGO_STICKERS=pack.get("stickers",[]) or []
+  TEAM_LOGO_PACK_ERROR=""
+  log.info("NBA custom emoji pack loaded: %d stickers",len(TEAM_LOGO_STICKERS))
+  for index,sticker in enumerate(TEAM_LOGO_STICKERS,1):
+   log.info("NBA_LOGO_PACK_ITEM index=%d emoji=%s custom_emoji_id=%s file_unique_id=%s",
+    index,sticker.get("emoji"),sticker.get("custom_emoji_id"),sticker.get("file_unique_id"))
  except Exception as e:
-  log.exception("Unable to send NBA custom emoji test message")
-  await u.message.reply_text("队徽读取成功，但发送测试失败：" + str(e)[:250])
+  TEAM_LOGO_PACK_ERROR=str(e)
+  log.exception("Unable to load Telegram NBA team logo emoji pack")
 
 async def init(app):
  global HTTP
  HTTP=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=18),headers={"User-Agent":"PM-NBA-Tracker/2.0"});await load()
+ await load_team_logo_pack()
  await app.bot.set_my_commands([
   BotCommand("start","打开控制面板"),
   BotCommand("today","查看今日赛程"),
@@ -1014,6 +989,6 @@ async def shutdown(app):
 def main():
  if not TOKEN:raise SystemExit("请先设置 TELEGRAM_BOT_TOKEN")
  app=Application.builder().token(TOKEN).post_init(init).post_shutdown(shutdown).build()
- app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CommandHandler("logopack",logopack));app.add_handler(CallbackQueryHandler(panel_action,pattern=r"^p:"));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
+ app.add_handler(CommandHandler("start",start));app.add_handler(CommandHandler("help",start));app.add_handler(CallbackQueryHandler(panel_action,pattern=r"^p:"));app.add_handler(CommandHandler("today",today));app.add_handler(CommandHandler("nba",today));app.add_handler(CommandHandler("tomorrow",tomorrow))
  app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,search));app.add_handler(CallbackQueryHandler(refresh_live,pattern=r"^g:"));app.add_handler(CallbackQueryHandler(refresh,pattern=r"^r:"));app.run_polling(drop_pending_updates=True)
 if __name__=="__main__":main()
