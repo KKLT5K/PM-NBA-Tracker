@@ -631,7 +631,8 @@ async def panel_action(u,c):
  elif action=="tomorrow":
   class PanelUpdate: pass
   fake=PanelUpdate();fake.message=q.message
-  await show_day(fake,1,edit=True,page_offset=0)
+  result=await show_day(fake,1,edit=True,page_offset=0)
+  await q.answer("📭 明天没有 NBA 比赛" if result=="empty" else "已更新明日赛程")
  elif action=="search":
   await q.message.edit_text("🔎 球队查询\n\n请直接发送球队名称，例如：76人、森林狼、湖人。",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]]))
 
@@ -808,10 +809,15 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
    if pair not in official:
     official[pair]={"home":kb,"away":ka,"dt":dt,"status":("inprogress" if datetime.now(tz)>dt else ""),"home_score":None,"away_score":None}
+  label="今日" if day_offset==0 else "明日"
+  empty_text=f"🏀 PM NBA / {label}赛程\\n\\n📭 {day.month}月{day.day}日没有 NBA 比赛。\\n\\n赛程有更新时可再次查询。"
+  empty_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
   if not official:
-   if edit:return False
-   await u.message.reply_text("当天暂时没有找到比赛数据，请稍后再试。")
-   return False
+   if edit:
+    await u.message.edit_text(empty_text,reply_markup=empty_markup)
+   else:
+    await u.message.reply_text(empty_text,reply_markup=empty_markup)
+   return "empty"
   market_by_pair={}
   for m in MARKETS:
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
@@ -821,7 +827,11 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
   games.sort(key=lambda x:x["event"]["dt"])
   if not games:
-   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有找到 NBA 比赛。");return
+   if edit:
+    await u.message.edit_text(empty_text,reply_markup=empty_markup)
+   else:
+    await u.message.reply_text(empty_text,reply_markup=empty_markup)
+   return "empty"
   weekdays=["周一","周二","周三","周四","周五","周六","周日"]
   label="今日" if day_offset==0 else "明日"
   header=[f"🏀 NBA {label}赛程",f"📅 {day.month}月{day.day}日 {weekdays[day.weekday()]}｜北京时间",f"共 {len(games)} 场",""]
@@ -843,9 +853,12 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   games=[g for g,v in visible]
   vals=[v for g,v in visible]
   if not games:
-   if edit:return False
-   await u.message.reply_text(f"📅 {day.month}月{day.day}日没有未结束的 NBA 比赛。")
-   return False
+   empty_text=f"🏀 PM NBA / {label}赛程\\n\\n📭 {day.month}月{day.day}日没有未结束的 NBA 比赛。"
+   if edit:
+    await u.message.edit_text(empty_text,reply_markup=empty_markup)
+   else:
+    await u.message.reply_text(empty_text,reply_markup=empty_markup)
+   return "empty"
   cards=[]
   for i,(g,pv) in enumerate(zip(games,vals),1):
    e=g["event"];m=g["m"];home=e["home"];away=e["away"]
