@@ -810,7 +810,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    if pair not in official:
     official[pair]={"home":kb,"away":ka,"dt":dt,"status":("inprogress" if datetime.now(tz)>dt else ""),"home_score":None,"away_score":None}
   label="今日" if day_offset==0 else "明日"
-  empty_text=f"🏀 PM NBA / {label}赛程\\n\\n📭 {day.month}月{day.day}日没有 NBA 比赛。\\n\\n赛程有更新时可再次查询。"
+  empty_text=f"🏀 PM NBA / {label}赛程\n\n📭 {day.month}月{day.day}日没有 NBA 比赛。\n\n赛程有更新时可再次查询。"
   empty_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
   if not official:
    if edit:
