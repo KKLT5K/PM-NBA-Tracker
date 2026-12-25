@@ -6,7 +6,7 @@ from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQuery
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
 for n in ("httpx","httpcore","telegram","telegram.ext"): logging.getLogger(n).setLevel(logging.WARNING)
-log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]; LIVE_PRICE_META={}
+log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]; SETTLED_MARKETS={}; LIVE_PRICE_META={}
 
 
 ALIASES={"掘金":"nuggets","金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","开拓":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","湖":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","76":"76ers","7":"76ers","人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors","奇":"wizards","凯":"celtics","勇":"warriors","船":"clippers","牛":"bulls","网":"nets","鹿":"bucks","雷":"thunder","狼":"timberwolves","侠":"mavericks","火":"rockets","刺":"spurs","鹰":"hawks","热":"heat","魔":"magic","蜂":"hornets","龙":"raptors","王":"kings","爵":"jazz","步":"pacers","活":"pistons","骑":"cavaliers","尼":"knicks","鹈":"pelicans"}
@@ -64,6 +64,25 @@ def market_is_ended(m):
  # Polymarket 明确关闭/下架的市场视为结束。
  return bool(m.get("closed")) or m.get("active") is False
 
+def settled_outcome_prices(m):
+ # Only trust explicit, fully resolved Gamma outcomes.
+ try:
+  values=arr(m.get("outcomePrices"))
+  if len(values)!=2:return None
+  p=[float(x) for x in values]
+  if p[0]>=0.999 and p[1]<=0.001:return (1.0,0.0)
+  if p[1]>=0.999 and p[0]<=0.001:return (0.0,1.0)
+ except (TypeError,ValueError):
+  return None
+ return None
+
+def settled_team_prices(m):
+ values=settled_outcome_prices(m)
+ if values is None:return None
+ a,b=team_names(m)
+ if team_key(a) not in ANIMALS or team_key(b) not in ANIMALS or team_key(a)==team_key(b):return None
+ return values
+
 def schedule_game_is_finished(m,prices,now,start_at=None):
  # Polymarket 明确关闭时立即过滤。
  # 若赛事没有匹配到 PM 市场，或 CLOB 双边均无有效报价，
@@ -99,11 +118,13 @@ async def schedule_source(day,allow_market_fallback=True):
  return events
 
 async def load():
- global MARKETS
+ global MARKETS,SETTLED_MARKETS
  evs=[]
- for closed in ("false",):
+ for closed in ("false","true"):
   try:
-   d=await get(G+"/events",{"tag_id":TAG,"active":"true","closed":closed,"limit":200,"order":"startTime","ascending":"true"})
+   params={"tag_id":TAG,"closed":closed,"limit":200,"order":"startTime","ascending":"true"}
+   if closed=="false":params["active"]="true"
+   d=await get(G+"/events",params)
    batch=d if isinstance(d,list) else d.get("events",[])
    evs.extend(batch)
   except Exception as e:log.warning("NBA event lookup closed=%s: %s",closed,e)
@@ -115,21 +136,24 @@ async def load():
     evs.extend(e for e in batch if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower())
    except Exception as e:log.warning("NBA fallback event lookup: %s",e)
  found={}
+ settled_found={}
  for ev in evs:
-  if ev.get("closed") is True or ev.get("active") is False:continue
   title=ev.get("title") or ev.get("name") or "NBA"
   for m in ev.get("markets",[]) or []:
    q=m.get("question") or m.get("groupItemTitle") or title
-   if m.get("active") is False or m.get("closed") is True:continue
    if EX.search(q):continue
    ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":bool(m.get("closed") or ev.get("closed")),"active":bool(m.get("active",ev.get("active",True)))}
-   if market_is_ended(market):continue
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":bool(m.get("closed") or ev.get("closed")),"active":bool(m.get("active",ev.get("active",True)))}
+   if market_is_ended(market):
+    if settled_team_prices(market) is not None:settled_found[str(market.get("id") or market["yes"])]=market
+    continue
    found[str(ids[0])]=market
- MARKETS=list(found.values())[:500];log.info("Loaded %d active Polymarket NBA winner markets",len(MARKETS))
+ MARKETS=list(found.values())[:500]
+ SETTLED_MARKETS=settled_found
+ log.info("Loaded %d active and %d explicitly settled Polymarket NBA winner markets",len(MARKETS),len(SETTLED_MARKETS))
 
 async def polymarket_display_price(token):
  """Fetch a fresh CLOB order book; never substitute Gamma snapshots."""
@@ -356,7 +380,11 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  except Exception:
   top="比赛时间暂未公布"
   dt=None
- if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):
+ settled=settled_team_prices(m)
+ if settled is not None:
+  pa,pb=settled
+  state="🏁 PM 已结算"
+ elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):
   state="🏁 已结束"
  elif pa is None and pb is None:
   state="⚪ 盘口暂不可用"
@@ -373,15 +401,17 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  gap_a="　"*max(1,5-len(cn(a)))
  gap_b="　"*max(1,5-len(cn(b)))
  key_a=team_key(a);key_b=team_key(b)
+ winner_a=settled is not None and pa==1.0
+ winner_b=settled is not None and pb==1.0
  row_a={"type":"heading","size":2,"text":[
-  animal_a+" "+cn(a),
+  ("🏆 " if winner_a else animal_a+" ")+cn(a),
   gap_a,
-  {"type":"bold","text":""+fmt(pa)}
+  {"type":"bold","text":fmt(pa)}
  ]}
  row_b={"type":"heading","size":2,"text":[
-  animal_b+" "+cn(b),
+  ("🏆 " if winner_b else animal_b+" ")+cn(b),
   gap_b,
-  {"type":"bold","text":""+fmt(pb)}
+  {"type":"bold","text":fmt(pb)}
  ]}
  vol="$"+format(m.get("vol") or 0,",.0f")
  liq="$"+format(m.get("liq") or 0,",.0f")
@@ -530,17 +560,20 @@ async def panel_action(u,c):
     market_key=parts[2];return_day=parts[3];return_offset=int(parts[4])
     if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
     market=next((x for x in MARKETS if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
+    if not market:market=next((x for x in SETTLED_MARKETS.values() if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
     if not market:
      await load()
      market=next((x for x in MARKETS if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
+     if not market:market=next((x for x in SETTLED_MARKETS.values() if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
     if not market:
      fallback=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
      await q.message.edit_text("🏁 这场比赛的 Polymarket 市场已结束或下架，详情已关闭。你可以返回赛程继续查询。",reply_markup=fallback)
      await q.answer("比赛市场已结束，已退出详情页")
      return
-    prices=await polymarket_display_prices(market)
+    prices=settled_team_prices(market)
+    if prices is None:prices=await polymarket_display_prices(market)
     await rich_edit_detail(q.message,market,prices,return_day,return_offset)
-    await q.answer("🎉 已获取最新 PM 盘口")
+    await q.answer("🏁 PM 已结算，胜负结果已更新" if settled_team_prices(market) is not None else "🎉 已获取最新 PM 盘口")
     return
    await q.answer("详情页操作参数无效",show_alert=True)
   except Exception:
