@@ -442,8 +442,14 @@ def detail_fallback(m,prices):
   state="🕒 未开始" if dt>datetime.now(ZoneInfo("Asia/Shanghai")) else "🔴 正在进行"
  except Exception:
   top="比赛时间暂未公布";state="⚪ 状态待确认"
- if (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
+ settled=settled_team_prices(m)
+ if settled is not None:
+  pa,pb=settled;state="🏁 PM 已结算"
+ elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
+ if settled is not None:
+  aa="🏆" if pa==1.0 else aa
+  ab="🏆" if pb==1.0 else ab
  gap_a="　"*max(1,5-len(cn(a)))
  gap_b="　"*max(1,5-len(cn(b)))
  team_a=html.escape(f"{aa} {cn(a)}"+gap_a)
