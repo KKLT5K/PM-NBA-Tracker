@@ -565,12 +565,8 @@ async def panel_action(u,c):
    if len(parts)==5 and parts[1]=="refresh":
     market_key=parts[2];return_day=parts[3];return_offset=int(parts[4])
     if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
-    market=next((x for x in MARKETS if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
-    if not market:market=next((x for x in SETTLED_MARKETS.values() if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
-    if not market:
-     await load()
-     market=next((x for x in MARKETS if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
-     if not market:market=next((x for x in SETTLED_MARKETS.values() if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
+    await load()
+    market=next((x for x in list(MARKETS)+list(SETTLED_MARKETS.values()) if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
     if not market:
      fallback=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
      await q.message.edit_text("🏁 这场比赛的 Polymarket 市场已结束或下架，详情已关闭。你可以返回赛程继续查询。",reply_markup=fallback)
