@@ -188,11 +188,11 @@ async def load():
    if EX.search(q):continue
    ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
-    event_title=ev.get("title") or ev.get("name") or title
-    matchup_text=str(q)+" "+str(event_title)
-    has_matchup=bool(re.search(r"\bvs\.?|\bv\s",matchup_text,re.I))
-    explicit_teams=len(out)>1 and all(team_key(x) in ANIMALS for x in out[:2]) and team_key(out[0])!=team_key(out[1])
-    if not ids or not (has_matchup or explicit_teams):continue
+   event_title=ev.get("title") or ev.get("name") or title
+   matchup_text=str(q)+" "+str(event_title)
+   has_matchup=bool(re.search(r"\bvs\.?|\bv\s",matchup_text,re.I))
+   explicit_teams=len(out)>1 and all(team_key(x) in ANIMALS for x in out[:2]) and team_key(out[0])!=team_key(out[1])
+   if not ids or not (has_matchup or explicit_teams):continue
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
    market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":truthy(m.get("closed")) or truthy(ev.get("closed")),"active":truthy(m.get("active",ev.get("active",True))),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or ""}
    if market_is_ended(market):
