@@ -64,8 +64,12 @@ def market_is_ended(m):
  # Polymarket 明确关闭/下架的市场视为结束。
  return bool(m.get("closed")) or m.get("active") is False
 
+def truthy(v):
+ if isinstance(v,bool):return v
+ return str(v).strip().lower() in ("1","true","yes")
 def settled_outcome_prices(m):
- # Only trust explicit, fully resolved Gamma outcomes.
+ # 1/0 只有 Gamma 明确标记市场 closed/inactive 后才算正式结算。
+ if not (truthy(m.get("closed")) or m.get("active") is False or str(m.get("active","")).lower()=="false"):return None
  try:
   values=arr(m.get("outcomePrices"))
   if len(values)!=2:return None
@@ -143,13 +147,17 @@ async def load():
     batch=d if isinstance(d,list) else d.get("events",[])
     evs.extend(e for e in batch if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower())
    except Exception as e:log.warning("NBA fallback event lookup: %s",e)
- # 已结算的单场 moneyline 可能仍属于未关闭的 NBA event，/events?closed=true 会漏掉。
- # 额外扫描 Gamma 的 closed NBA markets，补齐正式结算结果。
+ # 单场比赛可能仍属于未关闭的 event，因此分页扫描已关闭的 NBA markets。
+ # Gamma 实际返回数量可能小于请求 limit，按实际条数推进 offset，避免只拿到第一页。
  try:
-  closed_markets=await get(G+"/markets",{"tag_id":TAG,"closed":"true","limit":500,"order":"endDate","ascending":"false"})
-  if isinstance(closed_markets,list):
-   evs.extend({"title":m.get("question","NBA"),"closed":True,"active":False,"markets":[m]} for m in closed_markets)
-   log.info("Direct Gamma closed NBA market scan returned %d markets",len(closed_markets))
+  offset=0;closed_total=0
+  for page in range(20):
+   batch=await get(G+"/markets",{"tag_id":TAG,"closed":"true","limit":100,"offset":offset,"order":"endDate","ascending":"false"})
+   if not isinstance(batch,list) or not batch:break
+   evs.extend({"title":m.get("question","NBA"),"closed":True,"active":False,"markets":[m]} for m in batch)
+   closed_total+=len(batch);offset+=len(batch)
+   if len(batch)<100:break
+  log.info("Direct Gamma closed NBA market scan fetched %d markets in pages",closed_total)
  except Exception as e:log.warning("Direct Gamma closed NBA market scan failed: %s",e)
  found={}
  settled_found={}
@@ -162,7 +170,7 @@ async def load():
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":bool(m.get("closed") or ev.get("closed")),"active":bool(m.get("active",ev.get("active",True)))}
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":truthy(m.get("closed")) or truthy(ev.get("closed")),"active":truthy(m.get("active",ev.get("active",True))),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","umaResolutionStatus":m.get("umaResolutionStatus") or ""}
    if market_is_ended(market):
     if settled_team_prices(market) is not None:settled_found[str(market.get("id") or market["yes"])]=market
     continue
@@ -586,11 +594,14 @@ async def panel_action(u,c):
     # 列表漏掉时按详情按钮保存的 Gamma market ID 单独回查。
     if not market and market_key.isdigit():
      try:
-      raw=await get(G+"/markets/"+market_key)
+      try:raw=await get(G+"/markets/"+market_key)
+      except Exception:
+       recovered=await get(G+"/markets",{"clob_token_ids":market_key,"limit":5})
+       raw=recovered[0] if isinstance(recovered,list) and recovered else {}
       outcomes=arr(raw.get("outcomes"));tokens=arr(raw.get("clobTokenIds"))
       if len(tokens)>=2 and len(outcomes)>=2:
        question=raw.get("question") or ""
-       market={"title":question,"q":question,"slug":raw.get("slug") or "","yes":str(tokens[0]),"no":str(tokens[1]),"outcomes":outcomes,"outcomePrices":arr(raw.get("outcomePrices")),"id":str(raw.get("id") or market_key),"vol":float(raw.get("volume24hr") or 0),"liq":float(raw.get("liquidityNum") or raw.get("liquidity") or 0),"start_at":raw.get("gameStartTime") or raw.get("startDate") or raw.get("endDate") or "","closed":bool(raw.get("closed")),"active":bool(raw.get("active",True))}
+       market={"title":question,"q":question,"slug":raw.get("slug") or "","yes":str(tokens[0]),"no":str(tokens[1]),"outcomes":outcomes,"outcomePrices":arr(raw.get("outcomePrices")),"id":str(raw.get("id") or market_key),"vol":float(raw.get("volume24hr") or 0),"liq":float(raw.get("liquidityNum") or raw.get("liquidity") or 0),"start_at":raw.get("gameStartTime") or raw.get("startDate") or raw.get("endDate") or "","closed":truthy(raw.get("closed")),"active":truthy(raw.get("active",True)),"description":raw.get("description") or "","groupItemTitle":raw.get("groupItemTitle") or "","umaResolutionStatus":raw.get("umaResolutionStatus") or ""}
        log.info("Directly recovered market %s from Gamma; closed=%s outcomes=%s prices=%s",market_key,market["closed"],outcomes,market["outcomePrices"])
      except Exception as e:log.warning("Direct Gamma market recovery failed for %s: %s",market_key,e)
     if not market:
