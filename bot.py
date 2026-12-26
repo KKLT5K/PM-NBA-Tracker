@@ -592,10 +592,12 @@ async def panel_action(u,c):
   try:
    await load()
    hits=[]
-   for market in MARKETS:
-    if market_is_ended(market):continue
+   # 同时检索活跃市场与 PM 已正式结算市场，避免球队搜索漏掉已结束比赛。
+   for market in list(MARKETS)+list(SETTLED_MARKETS.values()):
     a,b=team_names(market);ka,kb=team_key(a),team_key(b)
-    if selected_team in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:hits.append(market)
+    if selected_team in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
+     if market_is_ended(market) and settled_team_prices(market) is None:continue
+     hits.append(market)
    if not hits:
     await q.answer("暂时没有找到这支球队的有效胜负大盘",show_alert=True);return
    tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);today_date=now.date()
@@ -612,9 +614,10 @@ async def panel_action(u,c):
     except Exception:return (4,0,-float(market.get("liq") or 0),-float(market.get("vol") or 0))
    hits.sort(key=rank_team_market)
    market=hits[0]
-   prices=await require_live_prices(market)
+   prices=settled_team_prices(market)
+   if prices is None:prices=await require_live_prices(market)
    await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
-   await q.answer(f"已打开{CN.get(selected_team,selected_team)}的比赛")
+   await q.answer("🏁 PM 已结算，胜负结果已显示" if settled_team_prices(market) is not None else f"已打开{CN.get(selected_team,selected_team)}的比赛")
   except Exception:
    log.exception("team cell callback failed")
    await q.answer("球队查询失败，请稍后重试",show_alert=True)
@@ -948,10 +951,11 @@ async def search(u,c):
  q=alias(raw);qkey=team_key(q);await load()
  # 只按标准化后的球队 key 精确匹配双方，不能在整段标题里做子字符串搜索。
  hits=[]
- for m in MARKETS:
-  if market_is_ended(m):continue
+ # 球队文本搜索同时覆盖正式结算市场；未明确结算的 closed 市场不显示胜负。
+ for m in list(MARKETS)+list(SETTLED_MARKETS.values()):
   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
   if qkey in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
+   if market_is_ended(m) and settled_team_prices(m) is None:continue
    hits.append(m)
  if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
  # 结果严格按：未结束且已开赛（视为进行中）→ 北京时间今天未开赛 → 明天 → 后天及以后。
@@ -973,7 +977,8 @@ async def search(u,c):
    return (4,0,-float(m.get("liq") or 0),-float(m.get("vol") or 0))
  hits.sort(key=market_rank)
  market=hits[0]
- prices=await require_live_prices(market)
+ prices=settled_team_prices(market)
+ if prices is None:prices=await require_live_prices(market)
  try:
   start=datetime.fromisoformat(str(market.get("start_at") or "").replace("Z","+00:00"))
   if start.tzinfo is None:start=start.replace(tzinfo=timezone.utc)
