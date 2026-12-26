@@ -356,7 +356,9 @@ def schedule_rich_blocks(day,label,offset,part,total):
   if not tokens:return {"type":"heading","size":2,"text":"—"}
   if len(tokens)==1:
    return {"type":"heading","size":2,"text":tokens[0]}
-  price=tokens[-1]
+  result_mark=tokens[-1] if tokens[-1] in ("🏆","❌","✅","➖") else ""
+  if result_mark:tokens=tokens[:-1]
+  price=tokens[-1] if len(tokens)>1 else "—"
   animal=tokens[0]
   team=" ".join(tokens[1:-1]).strip()
   if not team:
@@ -369,7 +371,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   return {"type":"heading","size":2,"text":[
    {"type":"button","button":{"text":button_text,"callback_data":f"p:team:{key}:{day_kind}:{offset}","style":"link"}},
    gap,
-   {"type":"bold","text":price}
+   {"type":"bold","text":price},
+   (" "+result_mark) if result_mark else ""
   ]}
  blocks=[
   {"type":"heading","text":f"🏀 PM NBA · {label}赛程","size":3},
@@ -808,7 +811,7 @@ async def today(u,c,edit=False,page_offset=0):
    time=e["dt"].strftime("%H:%M")
    time=f"{shichen_label(time)} · {time}"
    away_name=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
-   home_name=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
+   home_name=f"{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
    live=status in ("inprogress","live")
    if status in ("finished","settlement_pending"):
     m=e.get("market") or market_by_pair.get(frozenset((away,home)))
@@ -1003,7 +1006,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   cards=[]
   for i,(g,pv) in enumerate(zip(games,vals),1):
    e=g["event"];m=g["m"];home=e["home"];away=e["away"]
-   home_txt="@"+f"{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
+   home_txt=f"{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
    away_txt=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
    if m:
     ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
@@ -1017,19 +1020,22 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
    game_time=e["dt"].strftime("%H:%M")
+   mark_a=mark_h=""
    if status=="finished":
     m=g.get("m")
     settled=settled_team_prices(m) if m else None
     if settled is not None:
      ma,mb=team_names(m);price_map={team_key(ma):settled[0],team_key(mb):settled[1]}
      a_now=price_map.get(away);h_now=price_map.get(home)
-     away_txt=("🏆 " if a_now==1.0 else "❌ ")+away_txt
-     home_txt=("🏆 " if h_now==1.0 else "❌ ")+home_txt
+     mark_a="🏆" if a_now==1.0 else "❌"
+     mark_h="🏆" if h_now==1.0 else "❌"
    elif status=="settlement_pending":
     a_now=h_now=None
    price_a="待结算" if status=="settlement_pending" else fmt(a_now)
    price_h="待结算" if status=="settlement_pending" else fmt(h_now)
-   cards.append(f"{shichen_label(game_time)} · {game_time}  ·  {state}\n{away_txt}　{price_a}\n{home_txt}　{price_h}")
+   suffix_a=("　"+mark_a) if mark_a else ""
+   suffix_h=("　"+mark_h) if mark_h else ""
+   cards.append(f"{shichen_label(game_time)} · {game_time}  ·  {state}\n{away_txt}　{price_a}{suffix_a}\n{home_txt}　{price_h}{suffix_h}")
   page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
