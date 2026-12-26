@@ -95,18 +95,33 @@ def team_mentions(text):
   if phrase in t:found.add(key)
  return found
 
-def settled_team_prices(m):
- # 防止 PM 旧市场/错误映射在比赛进行中触发提前结算。
- # NBA 比赛开赛后至少经过 4 小时，才允许读取 PM 正式结算结果；
- # 缺少可靠开赛时间时一律不宣布胜负。
+def game_elapsed(m,now=None):
+ # 统一使用 Polymarket 赛事开赛时间计算比赛经过时间；时间缺失时不猜测。
  raw_start=m.get("start_at") or m.get("gameStartTime") or m.get("startDate") or ""
  try:
   started=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
   if started.tzinfo is None:started=started.replace(tzinfo=timezone.utc)
-  elapsed=datetime.now(timezone.utc)-started.astimezone(timezone.utc)
-  if elapsed<timedelta(hours=4):return None
+  current=now or datetime.now(timezone.utc)
+  if current.tzinfo is None:current=current.replace(tzinfo=timezone.utc)
+  return current.astimezone(timezone.utc)-started.astimezone(timezone.utc)
  except Exception:
   return None
+
+def market_game_state(m,now=None):
+ # 比赛时段优先于 PM 市场关闭状态：开赛后 165 分钟内一律按进行中处理。
+ elapsed=game_elapsed(m,now)
+ if elapsed is None:return "unknown"
+ if elapsed<timedelta(0):return "scheduled"
+ if elapsed<timedelta(minutes=165):return "inprogress"
+ if market_is_ended(m):
+  return "finished" if settled_team_prices(m) is not None else "settlement_pending"
+ # PM 市场仍开放时，不能仅凭经过时间宣布比赛结束。
+ return "inprogress"
+
+def settled_team_prices(m):
+ # 只有比赛时段结束后，才允许读取 PM 正式结算结果；缺少可靠开赛时间时不宣布胜负。
+ elapsed=game_elapsed(m)
+ if elapsed is None or elapsed<timedelta(minutes=165):return None
  # Gamma outcomes/outcomePrices 同索引对应。球队 outcome 可直接映射；
  # Yes/No 只有问题明确点名唯一球队，且赛事标题能确认双方时才映射。
  values=settled_outcome_prices(m)
@@ -132,18 +147,15 @@ def settled_team_prices(m):
  return None
 
 def schedule_game_is_finished(m,prices,now,start_at=None):
- # Polymarket 明确关闭时立即过滤。
- # 若赛事没有匹配到 PM 市场，或 CLOB 双边均无有效报价，
- # 开赛超过 165 分钟后从赛程隐藏，避免已结束比赛长期显示“进行中/—”。
- if m and market_is_ended(m):return True
- if m and prices and len(prices)>=2 and (prices[0] is not None or prices[1] is not None):return False
- try:
-  raw=start_at or (m.get("start_at") if m else "")
-  dt=datetime.fromisoformat(str(raw or "").replace("Z","+00:00"))
-  if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
-  elapsed=now-dt.astimezone(now.tzinfo)
+ # 有 PM 市场时，市场关闭也必须等到比赛时段结束后才可从赛程移除。
+ # 市场仍开放时，不凭时间或空盘口误删可能仍在进行的比赛。
+ source=m or {"start_at":start_at or ""}
+ elapsed=game_elapsed(source,now)
+ if elapsed is None:return False
+ if m:
+  if not market_is_ended(m):return False
   return elapsed>=timedelta(minutes=165)
- except Exception:return False
+ return elapsed>=timedelta(minutes=165)
 async def schedule_source(day,allow_market_fallback=True):
  # 赛程唯一数据源：Polymarket Gamma 市场；不请求任何第三方体育赛程或比分接口。
  tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);events={}
@@ -158,9 +170,17 @@ async def schedule_source(day,allow_market_fallback=True):
   if dt.date()!=day:continue
   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
-  settled=settled_team_prices(m)
-  status=("finished" if settled is not None else "settlement_pending") if market_is_ended(m) else ("" if now<dt else "inprogress")
-  events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None,"market":m}
+  pair=frozenset((ka,kb))
+  existing=events.get(pair)
+  if existing:
+   old_market=existing.get("market")
+   # 同一对球队出现多条市场时，优先保留仍开放的实时市场，避免旧关闭市场覆盖当前比赛。
+   if old_market and not market_is_ended(old_market) and market_is_ended(m):continue
+   if old_market and market_is_ended(old_market) and not market_is_ended(m):pass
+   elif old_market and float(m.get("vol") or 0)<=float(old_market.get("vol") or 0):continue
+  state=market_game_state(m,now)
+  status={"scheduled":"","inprogress":"inprogress","finished":"finished","settlement_pending":"settlement_pending"}.get(state,"inprogress")
+  events[pair]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None,"market":m}
  if events:log.info("Loaded %d Polymarket NBA markets for Beijing date %s",len(events),day)
  else:log.info("No Polymarket NBA markets for Beijing date %s",day)
  return events
@@ -453,18 +473,21 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   top="比赛时间暂未公布"
   dt=None
  settled=settled_team_prices(m)
- if settled is not None:
+ game_state=market_game_state(m)
+ if settled is not None and game_state=="finished":
   pa,pb=settled
   state="🏁 PM 已结算"
- elif market_is_ended(m):
+ elif game_state=="settlement_pending":
   pa,pb=None,None
-  state="⚪ PM 市场已关闭 · 结果待确认"
+  state="⚪ 比赛已结束 · PM 结算中"
+ elif game_state=="scheduled":
+  state="🕒 未开始"
+ elif game_state=="inprogress":
+  state="🔴 正在进行"
  elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):
   state="📈 赔率接近确定 · 等待 PM 正式结算"
  elif pa is None and pb is None:
   state="⚪ 盘口暂不可用"
- elif dt is not None:
-  state="🕒 未开始" if dt>datetime.now(ZoneInfo("Asia/Shanghai")) else "🔴 正在进行"
  else:
   state="⚪ 状态待确认"
  animal_a=ANIMALS.get(team_key(a),"❔")
@@ -481,12 +504,12 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  row_a={"type":"heading","size":2,"text":[
   ("🏆 " if winner_a else animal_a+" ")+cn(a),
   gap_a,
-  {"type":"bold","text":"待结算" if market_is_ended(m) and settled is None else fmt(pa)}
+  {"type":"bold","text":"待结算" if game_state=="settlement_pending" else fmt(pa)}
  ]}
  row_b={"type":"heading","size":2,"text":[
   ("🏆 " if winner_b else animal_b+" ")+cn(b),
   gap_b,
-  {"type":"bold","text":"待结算" if market_is_ended(m) and settled is None else fmt(pb)}
+  {"type":"bold","text":"待结算" if game_state=="settlement_pending" else fmt(pb)}
  ]}
  vol="$"+format(m.get("vol") or 0,",.0f")
  liq="$"+format(m.get("liq") or 0,",.0f")
@@ -518,11 +541,14 @@ def detail_fallback(m,prices):
  except Exception:
   top="比赛时间暂未公布";state="⚪ 状态待确认"
  settled=settled_team_prices(m)
- if settled is not None:
+ game_state=market_game_state(m)
+ if settled is not None and game_state=="finished":
   pa,pb=settled;state="🏁 PM 已结算"
- elif market_is_ended(m):
+ elif game_state=="settlement_pending":
   pa,pb=None,None
-  state="⚪ PM 市场已关闭 · 结果待确认"
+  state="⚪ 比赛已结束 · PM 结算中"
+ elif game_state=="scheduled":state="🕒 未开始"
+ elif game_state=="inprogress":state="🔴 正在进行"
  elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="📈 赔率接近确定 · 等待 PM 正式结算"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
  if settled is not None:
@@ -535,8 +561,8 @@ def detail_fallback(m,prices):
  slug=html.escape(str(m.get("slug","")),quote=True)
  return (f"<b>🏀 PM NBA · 详情</b>\n"
          f"<b>{html.escape(top)}</b> · 北京时间 · {html.escape(state)}\n"
-         f"{team_a}　<b>{'待结算' if market_is_ended(m) and settled is None else fmt(pa)}</b>\n"
-         f"{team_b}　<b>{'待结算' if market_is_ended(m) and settled is None else fmt(pb)}</b>\n\n"
+         f"{team_a}　<b>{'待结算' if game_state=="settlement_pending" else fmt(pa)}</b>\n"
+         f"{team_b}　<b>{'待结算' if game_state=="settlement_pending" else fmt(pb)}</b>\n\n"
          "<b>24小时成交量</b>  $" + format(m.get('vol') or 0, ',.0f') + "\n"
          "<b>市场流动性</b>  $" + format(m.get('liq') or 0, ',.0f') + "\n"
          f'<a href="https://polymarket.com/event/{slug}">打开 PM 市场</a>')
@@ -681,7 +707,7 @@ async def panel_action(u,c):
      return
     prices=settled_team_prices(market)
     if prices is None:
-     prices=(None,None) if market_is_ended(market) else await polymarket_display_prices(market)
+     prices=(None,None) if market_is_ended(market) and market_game_state(market)=="settlement_pending" else await polymarket_display_prices(market)
     is_settled=settled_team_prices(market) is not None
     log.info("Detail refresh market=%s settled=%s prices=%s",market_key,is_settled,prices)
     await rich_edit_detail(q.message,market,prices,return_day,return_offset)
@@ -718,7 +744,7 @@ async def panel_action(u,c):
     return
    prices=settled_team_prices(market)
    if prices is None:
-    prices=(None,None) if market_is_ended(market) else await polymarket_display_prices(market)
+    prices=(None,None) if market_is_ended(market) and market_game_state(market)=="settlement_pending" else await polymarket_display_prices(market)
    await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
   except Exception:
    log.exception("exact schedule game callback failed")
@@ -757,7 +783,7 @@ async def panel_action(u,c):
    market=hits[0]
    prices=settled_team_prices(market)
    if prices is None:
-    prices=(None,None) if market_is_ended(market) else await require_live_prices(market)
+    prices=(None,None) if market_is_ended(market) and market_game_state(market)=="settlement_pending" else await require_live_prices(market)
    await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
    await q.answer("🏁 PM 已结算，胜负结果已显示" if settled_team_prices(market) is not None else f"已打开{CN.get(selected_team,selected_team)}的比赛")
   except Exception:
@@ -851,7 +877,7 @@ async def today(u,c,edit=False,page_offset=0):
    if not m:return pair,event,None,(None,None)
    settled=settled_team_prices(m)
    if settled is not None:return pair,event,m,settled
-   if market_is_ended(m):return pair,event,m,(None,None)
+   if market_is_ended(m) and market_game_state(m)=="settlement_pending":return pair,event,m,(None,None)
    try:prices=await polymarket_display_prices(m)
    except Exception:prices=(None,None)
    return pair,event,m,prices
@@ -1024,7 +1050,8 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
      if market_dt.astimezone(tz).date()!=day:continue
     except Exception:continue
    pair=frozenset((ka,kb))
-   if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
+   current=market_by_pair.get(pair)
+   if current is None or (market_is_ended(current) and not market_is_ended(m)) or (market_is_ended(current)==market_is_ended(m) and m["vol"]>current["vol"]):market_by_pair[pair]=m
   games=[{"event":event,"m":event.get("market") or market_by_pair.get(pair)} for pair,event in official.items()]
   games.sort(key=lambda x:x["event"]["dt"])
   if not games:
@@ -1041,7 +1068,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    if not m:return (None,None)
    settled=settled_team_prices(m)
    if settled is not None:return settled
-   if market_is_ended(m):return (None,None)
+   if market_is_ended(m) and market_game_state(m)=="settlement_pending":return (None,None)
    async with sem:
     try:
      # A single unavailable market must never cancel the remaining schedule rows.
@@ -1147,7 +1174,7 @@ async def search(u,c):
    dt=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
    local_dt=dt.astimezone(tz)
-   if market_is_ended(m):
+   if market_game_state(m,now) in ("finished","settlement_pending"):
     return (4,(now-local_dt).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
    if local_dt<=now:
     return (0,(now-local_dt).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
@@ -1161,7 +1188,7 @@ async def search(u,c):
  market=hits[0]
  prices=settled_team_prices(market)
  if prices is None:
-  prices=(None,None) if market_is_ended(market) else await require_live_prices(market)
+  prices=(None,None) if market_is_ended(market) and market_game_state(market)=="settlement_pending" else await require_live_prices(market)
  try:
   start=datetime.fromisoformat(str(market.get("start_at") or "").replace("Z","+00:00"))
   if start.tzinfo is None:start=start.replace(tzinfo=timezone.utc)
