@@ -84,7 +84,7 @@ def team_mentions(text):
  t=str(text or "").lower().replace(".","").replace("'","")
  found=set()
  for key,name in CN.items():
-  if name.lower() in t or key in t:found.add(key)
+  if name.lower() in t:found.add(key)
  phrases={"golden state warriors":"warriors","new york knicks":"knicks","brooklyn nets":"nets","oklahoma city thunder":"thunder","new orleans pelicans":"pelicans","san antonio spurs":"spurs","portland trail blazers":"trail blazers","minnesota timberwolves":"timberwolves","memphis grizzlies":"grizzlies","philadelphia 76ers":"76ers","philadelphia sixers":"76ers","phoenix suns":"suns","dallas mavericks":"mavericks","indiana pacers":"pacers","milwaukee bucks":"bucks","boston celtics":"celtics","washington wizards":"wizards","cleveland cavaliers":"cavaliers","sacramento kings":"kings","atlanta hawks":"hawks","charlotte hornets":"hornets","orlando magic":"magic","miami heat":"heat","chicago bulls":"bulls","detroit pistons":"pistons","toronto raptors":"raptors","denver nuggets":"nuggets","utah jazz":"jazz","houston rockets":"rockets","los angeles lakers":"lakers","los angeles clippers":"clippers"}
  for phrase,key in phrases.items():
   if phrase in t:found.add(key)
@@ -190,7 +190,7 @@ async def load():
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
     event_title=ev.get("title") or ev.get("name") or title
     matchup_text=str(q)+" "+str(event_title)
-    has_matchup=bool(re.search(r"\\bvs\\.?|\\bv\\s",matchup_text,re.I))
+    has_matchup=bool(re.search(r"\bvs\.?|\bv\s",matchup_text,re.I))
     explicit_teams=len(out)>1 and all(team_key(x) in ANIMALS for x in out[:2]) and team_key(out[0])!=team_key(out[1])
     if not ids or not (has_matchup or explicit_teams):continue
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
