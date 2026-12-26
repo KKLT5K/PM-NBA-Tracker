@@ -135,6 +135,14 @@ async def load():
     batch=d if isinstance(d,list) else d.get("events",[])
     evs.extend(e for e in batch if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower())
    except Exception as e:log.warning("NBA fallback event lookup: %s",e)
+ # 已结算的单场 moneyline 可能仍属于未关闭的 NBA event，/events?closed=true 会漏掉。
+ # 额外扫描 Gamma 的 closed NBA markets，补齐正式结算结果。
+ try:
+  closed_markets=await get(G+"/markets",{"tag_id":TAG,"closed":"true","limit":500,"order":"endDate","ascending":"false"})
+  if isinstance(closed_markets,list):
+   evs.extend({"title":m.get("question","NBA"),"closed":True,"active":False,"markets":[m]} for m in closed_markets)
+   log.info("Direct Gamma closed NBA market scan returned %d markets",len(closed_markets))
+ except Exception as e:log.warning("Direct Gamma closed NBA market scan failed: %s",e)
  found={}
  settled_found={}
  for ev in evs:
@@ -567,10 +575,20 @@ async def panel_action(u,c):
     if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
     await load()
     market=next((x for x in list(MARKETS)+list(SETTLED_MARKETS.values()) if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
+    # 列表漏掉时按详情按钮保存的 Gamma market ID 单独回查。
+    if not market and market_key.isdigit():
+     try:
+      raw=await get(G+"/markets/"+market_key)
+      outcomes=arr(raw.get("outcomes"));tokens=arr(raw.get("clobTokenIds"))
+      if len(tokens)>=2 and len(outcomes)>=2:
+       question=raw.get("question") or ""
+       market={"title":question,"q":question,"slug":raw.get("slug") or "","yes":str(tokens[0]),"no":str(tokens[1]),"outcomes":outcomes,"outcomePrices":arr(raw.get("outcomePrices")),"id":str(raw.get("id") or market_key),"vol":float(raw.get("volume24hr") or 0),"liq":float(raw.get("liquidityNum") or raw.get("liquidity") or 0),"start_at":raw.get("gameStartTime") or raw.get("startDate") or raw.get("endDate") or "","closed":bool(raw.get("closed")),"active":bool(raw.get("active",True))}
+       log.info("Directly recovered market %s from Gamma; closed=%s outcomes=%s prices=%s",market_key,market["closed"],outcomes,market["outcomePrices"])
+     except Exception as e:log.warning("Direct Gamma market recovery failed for %s: %s",market_key,e)
     if not market:
      fallback=InlineKeyboardMarkup([[InlineKeyboardButton("📅 今日赛程",callback_data="p:today"),InlineKeyboardButton("📆 明日赛程",callback_data="p:tomorrow")],[InlineKeyboardButton("🏠 返回首页",callback_data="p:home")]])
-     await q.message.edit_text("🏁 这场比赛的 Polymarket 市场已结束或下架，详情已关闭。你可以返回赛程继续查询。",reply_markup=fallback)
-     await q.answer("比赛市场已结束，已退出详情页")
+     await q.message.edit_text("⚠️ 暂时无法从 Polymarket 取回这场比赛的市场记录，请稍后刷新。",reply_markup=fallback)
+     await q.answer("⚠️ PM 市场记录暂时未取回",show_alert=True)
      return
     prices=settled_team_prices(market)
     if prices is None:prices=await polymarket_display_prices(market)
