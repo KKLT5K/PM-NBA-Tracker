@@ -77,11 +77,19 @@ def settled_outcome_prices(m):
  return None
 
 def settled_team_prices(m):
+ # Gamma outcomePrices 与 outcomes 按索引对应。只有 outcomes 本身明确写出两支球队时才映射胜负；
+ # Yes/No 不能仅凭问题里的主客顺序推断归属，宁可显示待确认也不能把赢家标错。
  values=settled_outcome_prices(m)
  if values is None:return None
- a,b=team_names(m)
- if team_key(a) not in ANIMALS or team_key(b) not in ANIMALS or team_key(a)==team_key(b):return None
- return values
+ outcomes=[str(x).strip() for x in arr(m.get("outcomes"))]
+ if len(outcomes)!=2:return None
+ outcome_keys=[team_key(x) for x in outcomes]
+ if any(k not in ANIMALS for k in outcome_keys) or outcome_keys[0]==outcome_keys[1]:return None
+ a,b=team_names(m);ka,kb=team_key(a),team_key(b)
+ if ka not in ANIMALS or kb not in ANIMALS or ka==kb:return None
+ by_team={outcome_keys[0]:values[0],outcome_keys[1]:values[1]}
+ if set(by_team)!={ka,kb}:return None
+ return by_team[ka],by_team[kb]
 
 def schedule_game_is_finished(m,prices,now,start_at=None):
  # Polymarket 明确关闭时立即过滤。
