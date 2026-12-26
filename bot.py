@@ -532,18 +532,34 @@ def detail_fallback_markup(m,return_day,return_offset):
   InlineKeyboardButton("↩️ 返回赛程",callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
  ]])
 
+async def rich_edit_loading(message):
+ # 先在原赛程消息的位置显示加载状态，用户无需等待后台市场扫描结束。
+ blocks=[
+  {"type":"heading","text":"🏀 PM NBA · 比赛详情","size":3},
+  {"type":"paragraph","text":"⏳ 正在读取 Polymarket 最新盘口…"}
+ ]
+ result=await telegram_rich_call("editMessageText",{
+  "chat_id":message.chat_id,"message_id":message.message_id,
+  "rich_message":{"blocks":blocks},"reply_markup":{"inline_keyboard":[]}
+ })
+ log.info("Schedule message switched to loading state chat=%s message=%s result_message=%s",
+  message.chat_id,message.message_id,(result or {}).get("message_id") if isinstance(result,dict) else result)
+ return True
+
 async def rich_edit_detail(message,m,prices,return_day,return_offset):
  blocks=detail_rich_blocks(m,prices,return_day,return_offset)
  markup=detail_fallback_markup(m,return_day,return_offset)
  try:
-  await telegram_rich_call("editMessageText",{
+  result=await telegram_rich_call("editMessageText",{
    "chat_id":message.chat_id,"message_id":message.message_id,
    "rich_message":{"blocks":blocks},"reply_markup":{"inline_keyboard":[]}
   })
+  log.info("Schedule message switched to detail chat=%s message=%s result_message=%s market=%s",
+   message.chat_id,message.message_id,(result or {}).get("message_id") if isinstance(result,dict) else result,m.get("id"))
   return True
  except Exception as e:
   if "message is not modified" in str(e).lower():return False
-  log.warning("Rich detail edit unavailable; using standard Telegram message: %s",e)
+  log.warning("Rich detail edit unavailable; using standard Telegram edit: %s",e)
   await message.edit_text(detail_fallback(m,prices),parse_mode="HTML",reply_markup=markup,disable_web_page_preview=True)
   return True
 
@@ -673,17 +689,20 @@ async def panel_action(u,c):
   if return_day not in ("today","tomorrow"):
    await q.answer("返回赛程参数无效",show_alert=True);return
   try:
-   # 先立即确认点击，随后直接编辑用户刚点击的赛程消息，避免等待期间界面停留或产生新消息。
+   # 立即确认点击并编辑同一条赛程消息显示加载态；优先使用内存中的精确市场记录。
    await q.answer("正在打开比赛详情…")
-   await load()
+   await rich_edit_loading(q.message)
    market=next((m for m in list(MARKETS)+list(CLOSED_MARKETS.values()) if str(m.get("id") or "")==market_key or str(m.get("yes") or "")==market_key),None)
    if not market:
-    await q.message.reply_text("⚠️ 这场比赛的 PM 市场记录暂时无法取回，请刷新赛程。")
+    log.warning("Schedule market %s absent from memory; performing one recovery load",market_key)
+    await load()
+    market=next((m for m in list(MARKETS)+list(CLOSED_MARKETS.values()) if str(m.get("id") or "")==market_key or str(m.get("yes") or "")==market_key),None)
+   if not market:
+    await q.message.edit_text("⚠️ 这场比赛的 PM 市场记录暂时无法取回，请刷新赛程。")
     return
    prices=settled_team_prices(market)
    if prices is None:
     prices=(None,None) if market_is_ended(market) else await polymarket_display_prices(market)
-   log.info("Opening schedule detail by editing source message chat=%s message=%s market=%s",q.message.chat_id,q.message.message_id,market_key)
    await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
   except Exception:
    log.exception("exact schedule game callback failed")
