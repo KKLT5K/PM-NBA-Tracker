@@ -96,6 +96,17 @@ def team_mentions(text):
  return found
 
 def settled_team_prices(m):
+ # 防止 PM 旧市场/错误映射在比赛进行中触发提前结算。
+ # NBA 比赛开赛后至少经过 4 小时，才允许读取 PM 正式结算结果；
+ # 缺少可靠开赛时间时一律不宣布胜负。
+ raw_start=m.get("start_at") or m.get("gameStartTime") or m.get("startDate") or ""
+ try:
+  started=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
+  if started.tzinfo is None:started=started.replace(tzinfo=timezone.utc)
+  elapsed=datetime.now(timezone.utc)-started.astimezone(timezone.utc)
+  if elapsed<timedelta(hours=4):return None
+ except Exception:
+  return None
  # Gamma outcomes/outcomePrices 同索引对应。球队 outcome 可直接映射；
  # Yes/No 只有问题明确点名唯一球队，且赛事标题能确认双方时才映射。
  values=settled_outcome_prices(m)
