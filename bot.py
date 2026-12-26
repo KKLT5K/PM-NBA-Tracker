@@ -825,7 +825,8 @@ async def today(u,c,edit=False,page_offset=0):
      line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
     else:
      line=team_row(away_name,'比分暂缺')+'\n'+team_row(home_name,'—')
-    cards.append((f"{time}  ·  🏁 已结束\n{line}",None))
+    end_label="🏁 PM 已结算" if status=="finished" else "🏁 比赛已结束 · PM 待结算"
+    cards.append((f"{time}  ·  {end_label}\n{line}",None))
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
     if m:
@@ -950,6 +951,13 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   for m in list(MARKETS)+list(CLOSED_MARKETS.values()):
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
    if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
+   raw=m.get("start_at")
+   if raw:
+    try:
+     market_dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+     if market_dt.tzinfo is None:market_dt=market_dt.replace(tzinfo=timezone.utc)
+     if market_dt.astimezone(tz).date()!=day:continue
+    except Exception:continue
    pair=frozenset((ka,kb))
    if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
   games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
@@ -1071,6 +1079,8 @@ async def search(u,c):
    dt=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
    local_dt=dt.astimezone(tz)
+   if market_is_ended(m):
+    return (4,(now-local_dt).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
    if local_dt<=now:
     return (0,(now-local_dt).total_seconds(),-float(m.get("liq") or 0),-float(m.get("vol") or 0))
    days=(local_dt.date()-today_date).days
