@@ -80,20 +80,40 @@ def settled_outcome_prices(m):
   return None
  return None
 
+def team_mentions(text):
+ t=str(text or "").lower().replace(".","").replace("'","")
+ found=set()
+ for key,name in CN.items():
+  if name.lower() in t or key in t:found.add(key)
+ phrases={"golden state warriors":"warriors","new york knicks":"knicks","brooklyn nets":"nets","oklahoma city thunder":"thunder","new orleans pelicans":"pelicans","san antonio spurs":"spurs","portland trail blazers":"trail blazers","minnesota timberwolves":"timberwolves","memphis grizzlies":"grizzlies","philadelphia 76ers":"76ers","philadelphia sixers":"76ers","phoenix suns":"suns","dallas mavericks":"mavericks","indiana pacers":"pacers","milwaukee bucks":"bucks","boston celtics":"celtics","washington wizards":"wizards","cleveland cavaliers":"cavaliers","sacramento kings":"kings","atlanta hawks":"hawks","charlotte hornets":"hornets","orlando magic":"magic","miami heat":"heat","chicago bulls":"bulls","detroit pistons":"pistons","toronto raptors":"raptors","denver nuggets":"nuggets","utah jazz":"jazz","houston rockets":"rockets","los angeles lakers":"lakers","los angeles clippers":"clippers"}
+ for phrase,key in phrases.items():
+  if phrase in t:found.add(key)
+ return found
+
 def settled_team_prices(m):
- # Gamma outcomePrices 与 outcomes 按索引对应。只有 outcomes 本身明确写出两支球队时才映射胜负；
- # Yes/No 不能仅凭问题里的主客顺序推断归属，宁可显示待确认也不能把赢家标错。
+ # Gamma outcomes/outcomePrices 同索引对应。球队 outcome 可直接映射；
+ # Yes/No 只有问题明确点名唯一球队，且赛事标题能确认双方时才映射。
  values=settled_outcome_prices(m)
  if values is None:return None
  outcomes=[str(x).strip() for x in arr(m.get("outcomes"))]
  if len(outcomes)!=2:return None
- outcome_keys=[team_key(x) for x in outcomes]
- if any(k not in ANIMALS for k in outcome_keys) or outcome_keys[0]==outcome_keys[1]:return None
  a,b=team_names(m);ka,kb=team_key(a),team_key(b)
  if ka not in ANIMALS or kb not in ANIMALS or ka==kb:return None
- by_team={outcome_keys[0]:values[0],outcome_keys[1]:values[1]}
- if set(by_team)!={ka,kb}:return None
- return by_team[ka],by_team[kb]
+ outcome_keys=[team_key(x) for x in outcomes]
+ if all(k in ANIMALS for k in outcome_keys) and outcome_keys[0]!=outcome_keys[1]:
+  by_team={outcome_keys[0]:values[0],outcome_keys[1]:values[1]}
+  return (by_team[ka],by_team[kb]) if set(by_team)=={ka,kb} else None
+ if [x.lower() for x in outcomes] in (["yes","no"],["true","false"]):
+  mentioned=team_mentions(m.get("q") or "")
+  if len(mentioned)==1 and next(iter(mentioned)) in (ka,kb):
+   yes_team=next(iter(mentioned))
+   by_team={yes_team:values[0],(kb if yes_team==ka else ka):values[1]}
+   return by_team[ka],by_team[kb]
+  group_team=team_key(m.get("groupItemTitle") or "")
+  if group_team in (ka,kb) and str(m.get("sportsMarketType") or "").lower() in ("moneyline","winner","game_winner"):
+   by_team={group_team:values[0],(kb if group_team==ka else ka):values[1]}
+   return by_team[ka],by_team[kb]
+ return None
 
 def schedule_game_is_finished(m,prices,now,start_at=None):
  # Polymarket 明确关闭时立即过滤。
@@ -168,9 +188,13 @@ async def load():
    if EX.search(q):continue
    ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
-   if not ids or not (re.search(r"\\bvs\\.?",q,re.I) or (len(out)>1 and str(out[0]).lower() not in ("yes","no") and str(out[1]).lower() not in ("yes","no"))):continue
+    event_title=ev.get("title") or ev.get("name") or title
+    matchup_text=str(q)+" "+str(event_title)
+    has_matchup=bool(re.search(r"\\bvs\\.?|\\bv\\s",matchup_text,re.I))
+    explicit_teams=len(out)>1 and all(team_key(x) in ANIMALS for x in out[:2]) and team_key(out[0])!=team_key(out[1])
+    if not ids or not (has_matchup or explicit_teams):continue
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":truthy(m.get("closed")) or truthy(ev.get("closed")),"active":truthy(m.get("active",ev.get("active",True))),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","umaResolutionStatus":m.get("umaResolutionStatus") or ""}
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":truthy(m.get("closed")) or truthy(ev.get("closed")),"active":truthy(m.get("active",ev.get("active",True))),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or ""}
    if market_is_ended(market):
     if settled_team_prices(market) is not None:settled_found[str(market.get("id") or market["yes"])]=market
     continue
