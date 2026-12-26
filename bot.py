@@ -97,7 +97,8 @@ def team_mentions(text):
 
 def game_elapsed(m,now=None):
  # 统一使用 Polymarket 赛事开赛时间计算比赛经过时间；时间缺失时不猜测。
- raw_start=m.get("start_at") or m.get("gameStartTime") or m.get("startDate") or ""
+ # 结算只使用比赛专属 gameStartTime / 赛事 startTime；市场 startDate 不是比赛开赛时间。
+ raw_start=m.get("game_start_at") or m.get("gameStartTime") or ""
  try:
   started=datetime.fromisoformat(str(raw_start).replace("Z","+00:00"))
   if started.tzinfo is None:started=started.replace(tzinfo=timezone.utc)
@@ -110,7 +111,16 @@ def game_elapsed(m,now=None):
 def market_game_state(m,now=None):
  # 比赛时段优先于 PM 市场关闭状态：开赛后 165 分钟内一律按进行中处理。
  elapsed=game_elapsed(m,now)
- if elapsed is None:return "unknown"
+ if elapsed is None:
+  # 只有展示用开赛时间时，可以判断未开始；开赛后不凭不可靠时间宣布结束。
+  try:
+   display_start=datetime.fromisoformat(str(m.get("start_at") or "").replace("Z","+00:00"))
+   if display_start.tzinfo is None:display_start=display_start.replace(tzinfo=timezone.utc)
+   current=now or datetime.now(timezone.utc)
+   if current.tzinfo is None:current=current.replace(tzinfo=timezone.utc)
+   return "scheduled" if current.astimezone(timezone.utc)<display_start.astimezone(timezone.utc) else "inprogress"
+  except Exception:
+   return "unknown"
  if elapsed<timedelta(0):return "scheduled"
  if elapsed<timedelta(minutes=165):return "inprogress"
  if market_is_ended(m):
@@ -230,8 +240,9 @@ async def load():
    has_matchup=bool(re.search(r"\bvs\.?|\bv\s",matchup_text,re.I))
    explicit_teams=len(out)>1 and all(team_key(x) in ANIMALS for x in out[:2]) and team_key(out[0])!=team_key(out[1])
    if not ids or not (has_matchup or explicit_teams):continue
-   start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":truthy(m.get("closed")),"active":truthy(m.get("active",True)),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or "","resolutionStatus":m.get("resolutionStatus") or ""}
+   game_start_at=m.get("gameStartTime") or ev.get("startTime") or ""
+   start_at=game_start_at or m.get("startDate") or ev.get("startDate") or ""
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"game_start_at":game_start_at,"closed":truthy(m.get("closed")),"active":truthy(m.get("active",True)),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or "","resolutionStatus":m.get("resolutionStatus") or ""}
    if market_is_ended(market):
     key=str(market.get("id") or market["yes"])
     closed_found[key]=market
