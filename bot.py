@@ -393,8 +393,11 @@ def schedule_rich_blocks(day,label,offset,part,total):
    state=pieces[1] if len(pieces)>1 else ""
    shichen=shichen_label(game_time)
   state=re.sub(r"^[^\u4e00-\u9fffA-Za-z]+","",state).strip()
-  time_text=f"{shichen} · {game_time} · {state}" if state and shichen else (f"{game_time} · {state}" if state else game_time)
-  blocks.append({"type":"paragraph","text":{"type":"bold","text":time_text}})
+  time_text=f"{shichen} · {game_time}" if shichen else game_time
+  blocks.append({"type":"heading","size":2,"text":time_text})
+  if state:
+   state_icon="🏁" if ("结算" in state or "结束" in state) else ("🔴" if "进行" in state else "🕒")
+   blocks.append({"type":"paragraph","text":f"{state_icon} {state}"})
   if len(lines)>1:blocks.append(team_row(lines[1]))
   if len(lines)>2:blocks.append(team_row(lines[2]))
   if index<len(part)-1:blocks.append({"type":"divider"})
