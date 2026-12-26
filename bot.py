@@ -673,15 +673,18 @@ async def panel_action(u,c):
   if return_day not in ("today","tomorrow"):
    await q.answer("返回赛程参数无效",show_alert=True);return
   try:
+   # 先立即确认点击，随后直接编辑用户刚点击的赛程消息，避免等待期间界面停留或产生新消息。
+   await q.answer("正在打开比赛详情…")
    await load()
    market=next((m for m in list(MARKETS)+list(CLOSED_MARKETS.values()) if str(m.get("id") or "")==market_key or str(m.get("yes") or "")==market_key),None)
    if not market:
-    await q.answer("⚠️ 这场比赛的 PM 市场记录暂时无法取回，请刷新赛程。",show_alert=True);return
+    await q.message.reply_text("⚠️ 这场比赛的 PM 市场记录暂时无法取回，请刷新赛程。")
+    return
    prices=settled_team_prices(market)
    if prices is None:
     prices=(None,None) if market_is_ended(market) else await polymarket_display_prices(market)
+   log.info("Opening schedule detail by editing source message chat=%s message=%s market=%s",q.message.chat_id,q.message.message_id,market_key)
    await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
-   await q.answer("🏁 PM 已结算，胜负结果已显示" if settled_team_prices(market) is not None else "已打开当前赛程对应比赛")
   except Exception:
    log.exception("exact schedule game callback failed")
    await q.answer("⚠️ 打开比赛详情失败，请稍后重试",show_alert=True)
