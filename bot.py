@@ -624,7 +624,7 @@ async def panel_action(u,c):
     market_key=parts[2];return_day=parts[3];return_offset=int(parts[4])
     if return_day not in ("today","tomorrow"):raise ValueError("invalid return page")
     await load()
-    market=next((x for x in list(MARKETS)+list(SETTLED_MARKETS.values()) if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
+    market=next((x for x in list(MARKETS)+list(CLOSED_MARKETS.values()) if str(x.get("id") or "")==market_key or str(x.get("yes") or "")==market_key),None)
     # 列表漏掉时按详情按钮保存的 Gamma market ID 单独回查。
     if not market and market_key.isdigit():
      try:
@@ -644,7 +644,8 @@ async def panel_action(u,c):
      await q.answer("⚠️ PM 市场记录暂时未取回",show_alert=True)
      return
     prices=settled_team_prices(market)
-    if prices is None:prices=await polymarket_display_prices(market)
+    if prices is None:
+     prices=(None,None) if market_is_ended(market) else await polymarket_display_prices(market)
     is_settled=settled_team_prices(market) is not None
     log.info("Detail refresh market=%s settled=%s prices=%s",market_key,is_settled,prices)
     await rich_edit_detail(q.message,market,prices,return_day,return_offset)
@@ -692,7 +693,8 @@ async def panel_action(u,c):
    hits.sort(key=rank_team_market)
    market=hits[0]
    prices=settled_team_prices(market)
-   if prices is None:prices=await require_live_prices(market)
+   if prices is None:
+    prices=(None,None) if market_is_ended(market) else await require_live_prices(market)
    await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
    await q.answer("🏁 PM 已结算，胜负结果已显示" if settled_team_prices(market) is not None else f"已打开{CN.get(selected_team,selected_team)}的比赛")
   except Exception:
@@ -782,7 +784,7 @@ async def today(u,c,edit=False,page_offset=0):
   # /today 独立于 show_day()：必须在生成卡片前单独过滤已结束比赛。
   price_by_pair={}
   async def today_price(pair,event):
-   m=market_by_pair.get(pair)
+   m=event.get("market") or market_by_pair.get(pair)
    if not m:return pair,event,None,(None,None)
    settled=settled_team_prices(m)
    if settled is not None:return pair,event,m,settled
@@ -809,7 +811,7 @@ async def today(u,c,edit=False,page_offset=0):
    home_name=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
    live=status in ("inprogress","live")
    if status in ("finished","settlement_pending"):
-    m=market_by_pair.get(frozenset((away,home)))
+    m=e.get("market") or market_by_pair.get(frozenset((away,home)))
     settled=settled_team_prices(m) if m else None
     if settled is not None:
      price_map={team_key(team_names(m)[0]):settled[0],team_key(team_names(m)[1]):settled[1]}
@@ -960,7 +962,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     except Exception:continue
    pair=frozenset((ka,kb))
    if pair not in market_by_pair or m["vol"]>market_by_pair[pair]["vol"]:market_by_pair[pair]=m
-  games=[{"event":event,"m":market_by_pair.get(pair)} for pair,event in official.items()]
+  games=[{"event":event,"m":event.get("market") or market_by_pair.get(pair)} for pair,event in official.items()]
   games.sort(key=lambda x:x["event"]["dt"])
   if not games:
    if edit:
@@ -1092,7 +1094,8 @@ async def search(u,c):
  hits.sort(key=market_rank)
  market=hits[0]
  prices=settled_team_prices(market)
- if prices is None:prices=await require_live_prices(market)
+ if prices is None:
+  prices=(None,None) if market_is_ended(market) else await require_live_prices(market)
  try:
   start=datetime.fromisoformat(str(market.get("start_at") or "").replace("Z","+00:00"))
   if start.tzinfo is None:start=start.replace(tzinfo=timezone.utc)
