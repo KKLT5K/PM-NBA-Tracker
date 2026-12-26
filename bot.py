@@ -6,7 +6,7 @@ from telegram.ext import Application,CommandHandler,MessageHandler,CallbackQuery
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","").strip(); G="https://gamma-api.polymarket.com"; C="https://clob.polymarket.com"; TAG=os.getenv("NBA_TAG_ID","745")
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(message)s")
 for n in ("httpx","httpcore","telegram","telegram.ext"): logging.getLogger(n).setLevel(logging.WARNING)
-log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]; SETTLED_MARKETS={}; LIVE_PRICE_META={}
+log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]; SETTLED_MARKETS={}; CLOSED_MARKETS={}; LIVE_PRICE_META={}
 
 
 ALIASES={"掘金":"nuggets","金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","开拓":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","湖":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","76":"76ers","7":"76ers","人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors","奇":"wizards","凯":"celtics","勇":"warriors","船":"clippers","牛":"bulls","网":"nets","鹿":"bucks","雷":"thunder","狼":"timberwolves","侠":"mavericks","火":"rockets","刺":"spurs","鹰":"hawks","热":"heat","魔":"magic","蜂":"hornets","龙":"raptors","王":"kings","爵":"jazz","步":"pacers","活":"pistons","骑":"cavaliers","尼":"knicks","鹈":"pelicans"}
@@ -131,7 +131,7 @@ def schedule_game_is_finished(m,prices,now,start_at=None):
 async def schedule_source(day,allow_market_fallback=True):
  # 赛程唯一数据源：Polymarket Gamma 市场；不请求任何第三方体育赛程或比分接口。
  tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);events={}
- for m in MARKETS:
+ for m in list(MARKETS)+list(CLOSED_MARKETS.values()):
   raw=m.get("start_at") or ""
   if not raw:continue
   try:
@@ -142,15 +142,15 @@ async def schedule_source(day,allow_market_fallback=True):
   if dt.date()!=day:continue
   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
   if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
-  if market_is_ended(m):continue
-  status="" if now<dt else "inprogress"
-  events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None}
+  settled=settled_team_prices(m)
+  status=("finished" if settled is not None else "settlement_pending") if market_is_ended(m) else ("" if now<dt else "inprogress")
+  events[frozenset((ka,kb))]={"home":kb,"away":ka,"dt":dt,"status":status,"home_score":None,"away_score":None,"market":m}
  if events:log.info("Loaded %d Polymarket NBA markets for Beijing date %s",len(events),day)
  else:log.info("No Polymarket NBA markets for Beijing date %s",day)
  return events
 
 async def load():
- global MARKETS,SETTLED_MARKETS
+ global MARKETS,SETTLED_MARKETS,CLOSED_MARKETS
  evs=[]
  for closed in ("false","true"):
   try:
@@ -181,6 +181,7 @@ async def load():
  except Exception as e:log.warning("Direct Gamma closed NBA market scan failed: %s",e)
  found={}
  settled_found={}
+ closed_found={}
  for ev in evs:
   title=ev.get("title") or ev.get("name") or "NBA"
   for m in ev.get("markets",[]) or []:
@@ -196,12 +197,15 @@ async def load():
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
    market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":truthy(m.get("closed")) or truthy(ev.get("closed")),"active":truthy(m.get("active",ev.get("active",True))),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or ""}
    if market_is_ended(market):
-    if settled_team_prices(market) is not None:settled_found[str(market.get("id") or market["yes"])]=market
+    key=str(market.get("id") or market["yes"])
+    closed_found[key]=market
+    if settled_team_prices(market) is not None:settled_found[key]=market
     continue
    found[str(ids[0])]=market
  MARKETS=list(found.values())[:500]
  SETTLED_MARKETS=settled_found
- log.info("Loaded %d active and %d explicitly settled Polymarket NBA winner markets",len(MARKETS),len(SETTLED_MARKETS))
+ CLOSED_MARKETS=closed_found
+ log.info("Loaded %d active, %d closed and %d explicitly settled Polymarket NBA winner markets",len(MARKETS),len(CLOSED_MARKETS),len(SETTLED_MARKETS))
 
 async def polymarket_display_price(token):
  """Fetch a fresh CLOB order book; never substitute Gamma snapshots."""
@@ -667,10 +671,9 @@ async def panel_action(u,c):
    await load()
    hits=[]
    # 同时检索活跃市场与 PM 已正式结算市场，避免球队搜索漏掉已结束比赛。
-   for market in list(MARKETS)+list(SETTLED_MARKETS.values()):
+   for market in list(MARKETS)+list(CLOSED_MARKETS.values()):
     a,b=team_names(market);ka,kb=team_key(a),team_key(b)
     if selected_team in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
-     if market_is_ended(market) and settled_team_prices(market) is None:continue
      hits.append(market)
    if not hits:
     await q.answer("暂时没有找到这支球队的有效胜负大盘",show_alert=True);return
@@ -763,7 +766,7 @@ async def today(u,c,edit=False,page_offset=0):
    await u.message.reply_text(empty_text,reply_markup=empty_markup)
    return False
   market_by_pair={}
-  for m in MARKETS:
+  for m in list(MARKETS)+list(CLOSED_MARKETS.values()):
    a,b=team_names(m);ka,kb=team_key(a),team_key(b)
    pair=frozenset((ka,kb))
    if ka not in ANIMALS or kb not in ANIMALS:continue
@@ -781,6 +784,9 @@ async def today(u,c,edit=False,page_offset=0):
   async def today_price(pair,event):
    m=market_by_pair.get(pair)
    if not m:return pair,event,None,(None,None)
+   settled=settled_team_prices(m)
+   if settled is not None:return pair,event,m,settled
+   if market_is_ended(m):return pair,event,m,(None,None)
    try:prices=await polymarket_display_prices(m)
    except Exception:prices=(None,None)
    return pair,event,m,prices
@@ -788,7 +794,7 @@ async def today(u,c,edit=False,page_offset=0):
   checked=await asyncio.gather(*(today_price(pair,event) for pair,event in games.items()))
   visible_games={}
   for pair,event,m,prices in checked:
-   if schedule_game_is_finished(m,prices,checked_now,event["dt"].isoformat()):continue
+   if event.get("status") not in ("finished","settlement_pending") and schedule_game_is_finished(m,prices,checked_now,event["dt"].isoformat()):continue
    visible_games[pair]=event
    price_by_pair[pair]=prices
   games=visible_games
@@ -802,8 +808,18 @@ async def today(u,c,edit=False,page_offset=0):
    away_name=f"{ANIMALS.get(away,'❔')} {CN.get(away,away)}"
    home_name=f"@{ANIMALS.get(home,'❔')} {CN.get(home,home)}"
    live=status in ("inprogress","live")
-   if status=="finished":
-    if hs is not None and aws is not None:
+   if status in ("finished","settlement_pending"):
+    m=market_by_pair.get(frozenset((away,home)))
+    settled=settled_team_prices(m) if m else None
+    if settled is not None:
+     price_map={team_key(team_names(m)[0]):settled[0],team_key(team_names(m)[1]):settled[1]}
+     away_value=price_map.get(away);home_value=price_map.get(home)
+     away_mark="🏆" if away_value==1.0 else "❌"
+     home_mark="🏆" if home_value==1.0 else "❌"
+     line=f"{away_name}  {fmt(away_value)} {away_mark}\n{home_name}  {fmt(home_value)} {home_mark}"
+    elif status=="settlement_pending":
+     line=f"{away_name}  待结算\n{home_name}  待结算"
+    elif hs is not None and aws is not None:
      away_mark="✅" if aws>hs else ("❌" if aws<hs else "➖")
      home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
      line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
@@ -907,7 +923,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   tz=ZoneInfo("Asia/Shanghai")
   day=datetime.now(tz).date()+timedelta(days=day_offset)
   official=await schedule_source(day)
-  for m in MARKETS:
+  for m in list(MARKETS)+list(CLOSED_MARKETS.values()):
    raw=m.get("start_at")
    if not raw:continue
    try:
@@ -915,7 +931,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
     dt=dt.astimezone(tz)
    except Exception:continue
-   if dt.date()!=day or market_is_ended(m):continue
+   if dt.date()!=day:continue
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb);pair=frozenset((ka,kb))
    # Reject non-team markets (e.g. odd/even) before they can become schedule rows.
    if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
@@ -931,7 +947,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     await u.message.reply_text(empty_text,reply_markup=empty_markup)
    return "empty"
   market_by_pair={}
-  for m in MARKETS:
+  for m in list(MARKETS)+list(CLOSED_MARKETS.values()):
    ma,mb=team_names(m);ka,kb=team_key(ma),team_key(mb)
    if ka not in ANIMALS or kb not in ANIMALS or ka==kb:continue
    pair=frozenset((ka,kb))
@@ -950,6 +966,9 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   sem=asyncio.Semaphore(6)
   async def get_prices(m):
    if not m:return (None,None)
+   settled=settled_team_prices(m)
+   if settled is not None:return settled
+   if market_is_ended(m):return (None,None)
    async with sem:
     try:
      # A single unavailable market must never cancel the remaining schedule rows.
@@ -961,7 +980,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
   vals=[(None,None) if isinstance(v,BaseException) else v for v in vals]
   # 过滤已结束比赛：先看 Polymarket 状态；盘口双方都空且已开赛 165 分钟以上时作为结算后兜底。
   checked_now=datetime.now(tz)
-  visible=[(g,v) for g,v in zip(games,vals) if not schedule_game_is_finished(g.get("m"),v,checked_now,g["event"]["dt"].isoformat())]
+  visible=[(g,v) for g,v in zip(games,vals) if g["event"].get("status") in ("finished","settlement_pending") or not schedule_game_is_finished(g.get("m"),v,checked_now,g["event"]["dt"].isoformat())]
   games=[g for g,v in visible]
   vals=[v for g,v in visible]
   if not games:
@@ -982,13 +1001,25 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     h_now=price_map.get(home);a_now=price_map.get(away)
    else:h_now=a_now=None
    status=e.get("status","")
-   state="🏁 已结束" if status=="finished" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始")
+   state="🏁 PM 已结算" if status=="finished" else ("🏁 比赛已结束 · PM 待结算" if status=="settlement_pending" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始"))
    score=""
    if status=="finished" or status in ("inprogress","live"):
     hs=e.get("home_score");ascore=e.get("away_score")
     if hs is not None and ascore is not None:score=f"　{ascore}:{hs}"
    game_time=e["dt"].strftime("%H:%M")
-   cards.append(f"{shichen_label(game_time)} · {game_time}  ·  {state}{score}\n{away_txt}　{fmt(a_now)}\n{home_txt}　{fmt(h_now)}")
+   if status=="finished":
+    m=g.get("m")
+    settled=settled_team_prices(m) if m else None
+    if settled is not None:
+     ma,mb=team_names(m);price_map={team_key(ma):settled[0],team_key(mb):settled[1]}
+     a_now=price_map.get(away);h_now=price_map.get(home)
+     away_txt=("🏆 " if a_now==1.0 else "❌ ")+away_txt
+     home_txt=("🏆 " if h_now==1.0 else "❌ ")+home_txt
+   elif status=="settlement_pending":
+    a_now=h_now=None
+   price_a="待结算" if status=="settlement_pending" else fmt(a_now)
+   price_h="待结算" if status=="settlement_pending" else fmt(h_now)
+   cards.append(f"{shichen_label(game_time)} · {game_time}  ·  {state}\n{away_txt}　{price_a}\n{home_txt}　{price_h}")
   page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
@@ -1026,10 +1057,9 @@ async def search(u,c):
  # 只按标准化后的球队 key 精确匹配双方，不能在整段标题里做子字符串搜索。
  hits=[]
  # 球队文本搜索同时覆盖正式结算市场；未明确结算的 closed 市场不显示胜负。
- for m in list(MARKETS)+list(SETTLED_MARKETS.values()):
+ for m in list(MARKETS)+list(CLOSED_MARKETS.values()):
   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
   if qkey in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
-   if market_is_ended(m) and settled_team_prices(m) is None:continue
    hits.append(m)
  if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
  # 结果严格按：未结束且已开赛（视为进行中）→ 北京时间今天未开赛 → 明天 → 后天及以后。
