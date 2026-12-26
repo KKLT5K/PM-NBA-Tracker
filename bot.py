@@ -574,8 +574,15 @@ async def panel_action(u,c):
      return
     prices=settled_team_prices(market)
     if prices is None:prices=await polymarket_display_prices(market)
+    is_settled=settled_team_prices(market) is not None
+    log.info("Detail refresh market=%s settled=%s prices=%s",market_key,is_settled,prices)
     await rich_edit_detail(q.message,market,prices,return_day,return_offset)
-    await q.answer("🏁 PM 已结算，胜负结果已更新" if settled_team_prices(market) is not None else "🎉 已获取最新 PM 盘口")
+    if is_settled:
+     await q.answer("🏁 PM 已正式结算：详情已刷新")
+    elif prices==(None,None):
+     await q.answer("⚠️ PM 当前没有有效盘口，暂时无法刷新赔率",show_alert=True)
+    else:
+     await q.answer("✅ 已获取最新 PM 盘口")
     return
    await q.answer("详情页操作参数无效",show_alert=True)
   except Exception:
