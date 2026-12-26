@@ -408,8 +408,11 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  if settled is not None:
   pa,pb=settled
   state="🏁 PM 已结算"
+ elif market_is_ended(m):
+  pa,pb=None,None
+  state="🏁 比赛已结束 · PM 待结算" if dt is not None and dt<=datetime.now(ZoneInfo("Asia/Shanghai")) else "⚪ PM 市场已关闭 · 结果待确认"
  elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):
-  state="🏁 已结束"
+  state="🏁 已结束 · 等待 PM 正式结算"
  elif pa is None and pb is None:
   state="⚪ 盘口暂不可用"
  elif dt is not None:
@@ -430,12 +433,12 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  row_a={"type":"heading","size":2,"text":[
   ("🏆 " if winner_a else animal_a+" ")+cn(a),
   gap_a,
-  {"type":"bold","text":fmt(pa)}
+  {"type":"bold","text":"待结算" if market_is_ended(m) and settled is None else fmt(pa)}
  ]}
  row_b={"type":"heading","size":2,"text":[
   ("🏆 " if winner_b else animal_b+" ")+cn(b),
   gap_b,
-  {"type":"bold","text":fmt(pb)}
+  {"type":"bold","text":"待结算" if market_is_ended(m) and settled is None else fmt(pb)}
  ]}
  vol="$"+format(m.get("vol") or 0,",.0f")
  liq="$"+format(m.get("liq") or 0,",.0f")
@@ -469,7 +472,10 @@ def detail_fallback(m,prices):
  settled=settled_team_prices(m)
  if settled is not None:
   pa,pb=settled;state="🏁 PM 已结算"
- elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束"
+ elif market_is_ended(m):
+  pa,pb=None,None
+  state="🏁 比赛已结束 · PM 待结算" if dt is not None and dt<=datetime.now(ZoneInfo("Asia/Shanghai")) else "⚪ PM 市场已关闭 · 结果待确认"
+ elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束 · 等待 PM 正式结算"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
  if settled is not None:
   aa="🏆" if pa==1.0 else aa
@@ -481,8 +487,8 @@ def detail_fallback(m,prices):
  slug=html.escape(str(m.get("slug","")),quote=True)
  return (f"<b>🏀 PM NBA · 详情</b>\n"
          f"<b>{html.escape(top)}</b> · 北京时间 · {html.escape(state)}\n"
-         f"{team_a}　<b>{fmt(pa)}</b>\n"
-         f"{team_b}　<b>{fmt(pb)}</b>\n\n"
+         f"{team_a}　<b>{'待结算' if market_is_ended(m) and settled is None else fmt(pa)}</b>\n"
+         f"{team_b}　<b>{'待结算' if market_is_ended(m) and settled is None else fmt(pb)}</b>\n\n"
          "<b>24小时成交量</b>  $" + format(m.get('vol') or 0, ',.0f') + "\n"
          "<b>市场流动性</b>  $" + format(m.get('liq') or 0, ',.0f') + "\n"
          f'<a href="https://polymarket.com/event/{slug}">打开 PM 市场</a>')
