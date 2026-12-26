@@ -350,29 +350,26 @@ def shichen_label(value):
 
 def schedule_rich_blocks(day,label,offset,part,total):
  day_kind="today" if label=="今日" else "tomorrow"
- def team_row(line):
+ def team_row(line,market_key):
   line=str(line).strip().replace("@","")
   tokens=line.split()
   if not tokens:return {"type":"heading","size":2,"text":"—"}
-  if len(tokens)==1:
-   return {"type":"heading","size":2,"text":tokens[0]}
+  if len(tokens)==1:return {"type":"heading","size":2,"text":tokens[0]}
   result_mark=tokens[-1] if tokens[-1] in ("🏆","❌","✅","➖") else ""
   if result_mark:tokens=tokens[:-1]
   price=tokens[-1] if len(tokens)>1 else "—"
   animal=tokens[0]
   team=" ".join(tokens[1:-1]).strip()
-  if not team:
-   return {"type":"heading","size":2,"text":[animal+" ",{"type":"bold","text":price}]}
-  full_name=f"{animal} {team}"
-  key=team_key(team)
-  # 以四字队名「凯尔特人」后的赔率起点为基准：四字留1格，三字留2格，二字留3格。
+  if not team:return {"type":"heading","size":2,"text":[animal+" ",{"type":"bold","text":price}]}
   gap="　"*max(1,5-len(team))
   button_text=animal+" "+team
+  # 必须携带赛程行对应的精确 market ID，不能只传球队名再搜索历史比赛。
+  callback=f"p:game:{market_key}:{day_kind}:{offset}" if market_key else ""
+  if not callback:
+   return {"type":"heading","size":2,"text":[button_text,gap,{"type":"bold","text":price},(" "+result_mark) if result_mark else ""]}
   return {"type":"heading","size":2,"text":[
-   {"type":"button","button":{"text":button_text,"callback_data":f"p:team:{key}:{day_kind}:{offset}","style":"link"}},
-   gap,
-   {"type":"bold","text":price},
-   (" "+result_mark) if result_mark else ""
+   {"type":"button","button":{"text":button_text,"callback_data":callback,"style":"link"}},
+   gap,{"type":"bold","text":price},(" "+result_mark) if result_mark else ""
   ]}
  blocks=[
   {"type":"heading","text":f"🏀 PM NBA · {label}赛程","size":3},
@@ -381,6 +378,7 @@ def schedule_rich_blocks(day,label,offset,part,total):
  ]
  for index,item in enumerate(part):
   raw=item[0] if isinstance(item,tuple) else item
+  market_key=str(item[1] or "") if isinstance(item,tuple) and len(item)>1 else ""
   lines=[line.strip() for line in str(raw).splitlines() if line.strip()]
   head=lines[0] if lines else ""
   pieces=[x.strip() for x in head.split("·")]
@@ -398,8 +396,8 @@ def schedule_rich_blocks(day,label,offset,part,total):
   if state:
    state_icon="🏁" if ("结算" in state or "结束" in state) else ("🔴" if "进行" in state else "🕒")
    blocks.append({"type":"paragraph","text":f"{state_icon} {state}"})
-  if len(lines)>1:blocks.append(team_row(lines[1]))
-  if len(lines)>2:blocks.append(team_row(lines[2]))
+  if len(lines)>1:blocks.append(team_row(lines[1],market_key))
+  if len(lines)>2:blocks.append(team_row(lines[2],market_key))
   if index<len(part)-1:blocks.append({"type":"divider"})
  blocks.append({"type":"footer","text":"📡 Polymarket CLOB · 参考赔率"})
  return blocks
@@ -666,6 +664,27 @@ async def panel_action(u,c):
   except Exception:
    log.exception("rich detail action failed")
    await q.answer("⚠️ 操作失败，请稍后重试",show_alert=True)
+  return
+ if action.startswith("game:"):
+  parts=action.split(":")
+  if len(parts)!=4:
+   await q.answer("比赛详情参数无效",show_alert=True);return
+  _,market_key,return_day,return_offset=parts
+  if return_day not in ("today","tomorrow"):
+   await q.answer("返回赛程参数无效",show_alert=True);return
+  try:
+   await load()
+   market=next((m for m in list(MARKETS)+list(CLOSED_MARKETS.values()) if str(m.get("id") or "")==market_key or str(m.get("yes") or "")==market_key),None)
+   if not market:
+    await q.answer("⚠️ 这场比赛的 PM 市场记录暂时无法取回，请刷新赛程。",show_alert=True);return
+   prices=settled_team_prices(market)
+   if prices is None:
+    prices=(None,None) if market_is_ended(market) else await polymarket_display_prices(market)
+   await rich_edit_detail(q.message,market,prices,return_day,int(return_offset))
+   await q.answer("🏁 PM 已结算，胜负结果已显示" if settled_team_prices(market) is not None else "已打开当前赛程对应比赛")
+  except Exception:
+   log.exception("exact schedule game callback failed")
+   await q.answer("⚠️ 打开比赛详情失败，请稍后重试",show_alert=True)
   return
  if action.startswith("team:"):
   parts=action.split(":")
@@ -1038,7 +1057,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    price_h="待结算" if status=="settlement_pending" else fmt(h_now)
    suffix_a=("　"+mark_a) if mark_a else ""
    suffix_h=("　"+mark_h) if mark_h else ""
-   cards.append(f"{shichen_label(game_time)} · {game_time}  ·  {state}\n{away_txt}　{price_a}{suffix_a}\n{home_txt}　{price_h}{suffix_h}")
+   cards.append((f"{shichen_label(game_time)} · {game_time}  ·  {state}\n{away_txt}　{price_a}{suffix_a}\n{home_txt}　{price_h}{suffix_h}",str(m.get("id") or m.get("yes") or "") if m else ""))
   page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
