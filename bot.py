@@ -1057,11 +1057,11 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
    price_h="待结算" if status=="settlement_pending" else fmt(h_now)
    suffix_a=("　"+mark_a) if mark_a else ""
    suffix_h=("　"+mark_h) if mark_h else ""
-   cards.append((f"{shichen_label(game_time)} · {game_time}  ·  {state}\n{away_txt}　{price_a}{suffix_a}\n{home_txt}　{price_h}{suffix_h}",str(m.get("id") or m.get("yes") or "") if m else ""))
+   cards.append((f"{shichen_label(game_time)} · {game_time}  ·  {state}\n{away_txt}　{price_a}{suffix_a}\n{home_txt}　{price_h}{suffix_h}",str(m.get("id") or "") if m else ""))
   page_offsets=[page_offset]
   for off in page_offsets:
    if off<0 or off>=len(cards):raise RuntimeError("赛程页码已失效，请重新发送明日赛程")
-   part=cards[off:off+6];body="\n──────────────\n".join(part)
+   part=cards[off:off+6];body="\n──────────────\n".join(x[0] if isinstance(x,tuple) else x for x in part)
    if off==0:body=f"🏀 PM NBA  /  {label}赛程\n📅 {day.isoformat()}  ·  北京时间\n━━━━━━━━━━━━━━━━━━\n\n"+body+"\n\n━━━━━━━━━━━━━━━━━━\n📡 数据来源：Polymarket"
    else:body=f"🏀 {label}赛程 · 续 {off+1}-{off+len(part)}\n📅 {day.isoformat()}\n\n"+body
    rows=[]
