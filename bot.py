@@ -61,14 +61,19 @@ def team_key(s):
 ANIMALS={"celtics":"🐶","nets":"🐑","knicks":"🐶","76ers":"🐶","raptors":"🐷","bulls":"🐴","cavaliers":"🐶","pistons":"🐍","pacers":"🐑","bucks":"🐵","hawks":"🐶","hornets":"🐲","heat":"🐲","magic":"🐍","wizards":"🐮","warriors":"🐶","clippers":"🐶","lakers":"🐷","suns":"🐵","kings":"🐷","mavericks":"🐵","rockets":"🐑","grizzlies":"🐷","pelicans":"🐲","spurs":"🐑","nuggets":"🐑","timberwolves":"🐍","thunder":"🐑","trail blazers":"🐶","jazz":"🐯"}
 SCHEDULE_CACHE={}
 def market_is_ended(m):
- # Polymarket 明确关闭/下架的市场视为结束。
- return bool(m.get("closed")) or m.get("active") is False
+ # 这里只表示“具体比赛市场停止交易”，绝不等同于比赛结束或正式结算。
+ return truthy(m.get("closed")) or m.get("active") is False
 
 def truthy(v):
  if isinstance(v,bool):return v
  return str(v).strip().lower() in ("1","true","yes")
 def settled_outcome_prices(m):
- # 1/0 只有 Gamma 明确标记市场 closed/inactive 后才算正式结算。
+ # 只有 Gamma 明确给出最终 resolution 状态，且 outcomePrices 为 1/0，
+ # 才承认 PM 已正式结算。closed/inactive/价格接近 100¢ 均不能单独证明结算。
+ uma=str(m.get("umaResolutionStatus") or "").strip().lower()
+ v2=str(m.get("resolutionStatus") or "").strip().lower()
+ explicitly_resolved=(uma in ("resolved","settled") or v2=="resolved")
+ if not explicitly_resolved:return None
  if not (truthy(m.get("closed")) or m.get("active") is False or str(m.get("active","")).lower()=="false"):return None
  try:
   values=arr(m.get("outcomePrices"))
@@ -195,7 +200,7 @@ async def load():
    explicit_teams=len(out)>1 and all(team_key(x) in ANIMALS for x in out[:2]) and team_key(out[0])!=team_key(out[1])
    if not ids or not (has_matchup or explicit_teams):continue
    start_at=m.get("gameStartTime") or ev.get("startTime") or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":truthy(m.get("closed")) or truthy(ev.get("closed")),"active":truthy(m.get("active",ev.get("active",True))),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or ""}
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"closed":truthy(m.get("closed")),"active":truthy(m.get("active",True)),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or "","resolutionStatus":m.get("resolutionStatus") or ""}
    if market_is_ended(market):
     key=str(market.get("id") or market["yes"])
     closed_found[key]=market
@@ -442,9 +447,9 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
   state="🏁 PM 已结算"
  elif market_is_ended(m):
   pa,pb=None,None
-  state="🏁 比赛已结束 · PM 待结算" if dt is not None and dt<=datetime.now(ZoneInfo("Asia/Shanghai")) else "⚪ PM 市场已关闭 · 结果待确认"
+  state="⚪ PM 市场已关闭 · 结果待确认"
  elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):
-  state="🏁 已结束 · 等待 PM 正式结算"
+  state="📈 赔率接近确定 · 等待 PM 正式结算"
  elif pa is None and pb is None:
   state="⚪ 盘口暂不可用"
  elif dt is not None:
@@ -506,8 +511,8 @@ def detail_fallback(m,prices):
   pa,pb=settled;state="🏁 PM 已结算"
  elif market_is_ended(m):
   pa,pb=None,None
-  state="🏁 比赛已结束 · PM 待结算" if dt is not None and dt<=datetime.now(ZoneInfo("Asia/Shanghai")) else "⚪ PM 市场已关闭 · 结果待确认"
- elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="🏁 已结束 · 等待 PM 正式结算"
+  state="⚪ PM 市场已关闭 · 结果待确认"
+ elif (pa is not None and pa>=0.995) or (pb is not None and pb>=0.995):state="📈 赔率接近确定 · 等待 PM 正式结算"
  aa=ANIMALS.get(team_key(a),"❔");ab=ANIMALS.get(team_key(b),"❔")
  if settled is not None:
   aa="🏆" if pa==1.0 else aa
@@ -874,7 +879,7 @@ async def today(u,c,edit=False,page_offset=0):
      line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
     else:
      line=team_row(away_name,'比分暂缺')+'\n'+team_row(home_name,'—')
-    end_label="🏁 PM 已结算" if status=="finished" else "🏁 比赛已结束 · PM 待结算"
+    end_label="🏁 PM 已结算" if status=="finished" else "⚪ PM 市场已关闭 · 结果待确认"
     cards.append((f"{time}  ·  {end_label}\n{line}",None))
    elif live:
     m=market_by_pair.get(frozenset((away,home)))
@@ -1058,7 +1063,7 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     h_now=price_map.get(home);a_now=price_map.get(away)
    else:h_now=a_now=None
    status=e.get("status","")
-   state="🏁 PM 已结算" if status=="finished" else ("🏁 比赛已结束 · PM 待结算" if status=="settlement_pending" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始"))
+   state="🏁 PM 已结算" if status=="finished" else ("⚪ PM 市场已关闭 · 结果待确认" if status=="settlement_pending" else ("🔴 进行中" if status in ("inprogress","live") else "🕘 未开始"))
    score=""
    if status=="finished" or status in ("inprogress","live"):
     hs=e.get("home_score");ascore=e.get("away_score")
