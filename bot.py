@@ -572,8 +572,8 @@ def detail_fallback(m,prices):
  slug=html.escape(str(m.get("slug","")),quote=True)
  return (f"<b>🏀 PM NBA · 详情</b>\n"
          f"<b>{html.escape(top)}</b> · 北京时间 · {html.escape(state)}\n"
-         f"{team_a}　<b>{'待结算' if game_state=="settlement_pending" else fmt(pa)}</b>\n"
-         f"{team_b}　<b>{'待结算' if game_state=="settlement_pending" else fmt(pb)}</b>\n\n"
+         f"{team_a}　<b>{'待结算' if game_state=='settlement_pending' else fmt(pa)}</b>\n"
+         f"{team_b}　<b>{'待结算' if game_state=='settlement_pending' else fmt(pb)}</b>\n\n"
          "<b>24小时成交量</b>  $" + format(m.get('vol') or 0, ',.0f') + "\n"
          "<b>市场流动性</b>  $" + format(m.get('liq') or 0, ',.0f') + "\n"
          f'<a href="https://polymarket.com/event/{slug}">打开 PM 市场</a>')
