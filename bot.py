@@ -225,8 +225,9 @@ async def hydrate_settlement_from_data_api(m):
   m["outcomePrices"]=[p0,p1]
   m["resolutionStatus"]="resolved"
   m["dataApiResolved"]=True
-  log.info("Data API verified settlement market=%s condition=%s final_prices=(%s,%s)",
-   m.get("id"),condition[:14],p0,p1)
+  m["dataApiTokenMeta"]=[{"outcome":row.get("outcome"),"title":row.get("title"),"token_id":str(row.get("token_id") or "")} for row in token_rows if isinstance(row,dict)]
+  log.info("Data API verified settlement market=%s condition=%s final_prices=(%s,%s) token_meta=%s",
+   m.get("id"),condition[:14],p0,p1,m["dataApiTokenMeta"])
   return True
  except Exception as e:
   log.warning("Data API settlement verification failed market=%s condition=%s: %s",
@@ -312,7 +313,12 @@ async def load():
    await hydrate_settlement_from_data_api(m)
  await asyncio.gather(*(verify_one(m) for m in unresolved),return_exceptions=True)
  for key,market in closed_found.items():
-  if settled_team_prices(market) is not None:settled_found[key]=market
+  if settled_team_prices(market) is not None:
+   settled_found[key]=market
+  elif market.get("dataApiResolved"):
+   a,b=team_names(market)
+   log.warning("Resolved PM payout could not map to both NBA teams market=%s q=%r title=%r group=%r type=%r outcomes=%r parsed=(%r,%r)",
+    market.get("id"),market.get("q"),market.get("title"),market.get("groupItemTitle"),market.get("sportsMarketType"),market.get("outcomes"),a,b)
  MARKETS=list(found.values())[:500]
  SETTLED_MARKETS=settled_found
  CLOSED_MARKETS=closed_found
