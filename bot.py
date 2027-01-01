@@ -21,10 +21,18 @@ def arr(x):
 def team_names(m):
  o=[str(x).strip() for x in m["outcomes"]]
  if len(o)>1 and o[0].lower() not in ("yes","no") and o[1].lower() not in ("yes","no"):return o[0],o[1]
- for s in (m.get("q") or "",m.get("title") or "",m.get("groupItemTitle") or ""):
+ # PM 赛事标题是双方球队的权威上下文；不能在 load() 中读取后丢弃。
+ for s in (m.get("q") or "",m.get("title") or "",m.get("groupItemTitle") or "",m.get("event_title") or ""):
   p=re.split(r"\s+vs\.?\s+|\s+v\s+",s,maxsplit=1,flags=re.I)
   if len(p)==2:return p[0].strip(" :-"),p[1].split(":",1)[0].strip(" :-")
  return "YES","NO"
+
+def is_game_winner_market(m):
+ # Yes/No 只有明确标注为胜负市场时才可映射到球队；让分、总分、精确分差等绝不混入。
+ kind=str(m.get("sportsMarketType") or "").strip().lower().replace("-","_").replace(" ","_")
+ if kind in ("moneyline","winner","game_winner","moneyline_winner"):return True
+ o=[str(x).strip().lower() for x in arr(m.get("outcomes"))]
+ return len(o)==2 and o[0] not in ("yes","no","true","false") and o[1] not in ("yes","no","true","false") and team_key(o[0]) in ANIMALS and team_key(o[1]) in ANIMALS and team_key(o[0])!=team_key(o[1])
 def cn(s):
  # Resolve the full team identity first. Substring matching makes "nets" match inside "hornets".
  key=team_key(s)
@@ -145,12 +153,13 @@ def settled_team_prices(m):
   by_team={outcome_keys[0]:values[0],outcome_keys[1]:values[1]}
   return (by_team[ka],by_team[kb]) if set(by_team)=={ka,kb} else None
  if [x.lower() for x in outcomes] in (["yes","no"],["true","false"]):
-  # 先用市场问题中唯一出现的球队识别 Yes；问题若未明确点名，再用该市场自己的球队分组标题。
+  # Yes/No 仅允许 PM 明确标记的比赛胜负市场；Exact Margin 等附属盘口不代表比赛胜负。
+  if not is_game_winner_market(m):return None
   mentioned=team_mentions(m.get("q") or "")
   group_team=team_key(m.get("groupItemTitle") or "")
   yes_team=next(iter(mentioned)) if len(mentioned)==1 else None
   if yes_team not in (ka,kb):yes_team=None
-  if yes_team is None and group_team in (ka,kb) and str(m.get("sportsMarketType") or "").lower() in ("moneyline","winner","game_winner","moneyline_winner"):
+  if yes_team is None and group_team in (ka,kb):
    yes_team=group_team
   if yes_team in (ka,kb):
    by_team={yes_team:values[0],(kb if yes_team==ka else ka):values[1]}
@@ -165,6 +174,7 @@ async def schedule_source(day,allow_market_fallback=True):
  # 赛程唯一数据源：Polymarket Gamma 市场；不请求任何第三方体育赛程或比分接口。
  tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);events={}
  for m in list(MARKETS)+list(CLOSED_MARKETS.values()):
+  if not is_game_winner_market(m):continue
   raw=m.get("start_at") or ""
   if not raw:continue
   try:
@@ -278,7 +288,7 @@ async def load():
    if not ids or not (has_matchup or explicit_teams):continue
    game_start_at=m.get("gameStartTime") or ev.get("startTime") or ""
    start_at=game_start_at or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"game_start_at":game_start_at,"closed":truthy(m.get("closed")),"active":truthy(m.get("active",True)),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or "","resolutionStatus":m.get("resolutionStatus") or "","conditionId":m.get("conditionId") or "","gameId":m.get("gameId") or ev.get("gameId") or "","teamAID":m.get("teamAID") or "","teamBID":m.get("teamBID") or ""}
+   market={"title":title,"q":q,"event_title":event_title,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"game_start_at":game_start_at,"closed":truthy(m.get("closed")),"active":truthy(m.get("active",True)),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or "","resolutionStatus":m.get("resolutionStatus") or "","conditionId":m.get("conditionId") or "","gameId":m.get("gameId") or ev.get("gameId") or "","teamAID":m.get("teamAID") or "","teamBID":m.get("teamBID") or ""}
    if market_is_ended(market):
     key=str(market.get("id") or market["yes"])
     existing=closed_found.get(key)
