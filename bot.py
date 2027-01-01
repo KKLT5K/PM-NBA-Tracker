@@ -21,7 +21,7 @@ def arr(x):
 def team_names(m):
  o=[str(x).strip() for x in m["outcomes"]]
  if len(o)>1 and o[0].lower() not in ("yes","no") and o[1].lower() not in ("yes","no"):return o[0],o[1]
- for s in (m["q"],m["title"]):
+ for s in (m.get("q") or "",m.get("title") or "",m.get("groupItemTitle") or ""):
   p=re.split(r"\s+vs\.?\s+|\s+v\s+",s,maxsplit=1,flags=re.I)
   if len(p)==2:return p[0].strip(" :-"),p[1].strip(" :-")
  return "YES","NO"
@@ -74,11 +74,13 @@ def settled_outcome_prices(m):
  v2=str(m.get("resolutionStatus") or "").strip().lower()
  explicitly_resolved=(uma in ("resolved","settled") or v2=="resolved")
  if not explicitly_resolved:return None
- if not (truthy(m.get("closed")) or m.get("active") is False or str(m.get("active","")).lower()=="false"):return None
+ # Gamma 的 resolved / UMA settled 状态本身就是正式结算证明；
+ # 不再额外要求 closed/active 字段同步，避免部分已结算市场漏结果。
  try:
   values=arr(m.get("outcomePrices"))
   if len(values)!=2:return None
   p=[float(x) for x in values]
+  if any(x<0 or x>1 for x in p) or abs(sum(p)-1.0)>0.01:return None
   if p[0]>=0.999 and p[1]<=0.001:return (1.0,0.0)
   if p[1]>=0.999 and p[0]<=0.001:return (0.0,1.0)
  except (TypeError,ValueError):
@@ -112,7 +114,8 @@ def market_game_state(m,now=None):
  # 比赛时段优先于 PM 市场关闭状态：开赛后 165 分钟内一律按进行中处理。
  elapsed=game_elapsed(m,now)
  if elapsed is None:
-  # 只有展示用开赛时间时，可以判断未开始；开赛后不凭不可靠时间宣布结束。
+  # 开赛时间缺失时不拿 closed 猜测比赛结束；但 Gamma 明确 resolved/UMA settled 且球队映射完整，可直接展示正式结果。
+  if settled_team_prices(m) is not None:return "finished"
   try:
    display_start=datetime.fromisoformat(str(m.get("start_at") or "").replace("Z","+00:00"))
    if display_start.tzinfo is None:display_start=display_start.replace(tzinfo=timezone.utc)
@@ -123,17 +126,17 @@ def market_game_state(m,now=None):
    return "unknown"
  if elapsed<timedelta(0):return "scheduled"
  if elapsed<timedelta(minutes=165):return "inprogress"
+ if settled_team_prices(m) is not None:return "finished"
  if market_is_ended(m):
-  return "finished" if settled_team_prices(m) is not None else "settlement_pending"
+  return "settlement_pending"
  # PM 市场仍开放时，不能仅凭经过时间宣布比赛结束。
  return "inprogress"
 
 def settled_team_prices(m):
- # 只有比赛时段结束后，才允许读取 PM 正式结算结果；缺少可靠开赛时间时不宣布胜负。
- elapsed=game_elapsed(m)
- if elapsed is None or elapsed<timedelta(minutes=165):return None
+ # 只读取 Polymarket 明确标记为 resolved/settled 的最终结果。
+ # 是否仍在比赛中由 market_game_state 的比赛时间保护；不要因缺少 gameStartTime 漏掉已结算结果。
  # Gamma outcomes/outcomePrices 同索引对应。球队 outcome 可直接映射；
- # Yes/No 只有问题明确点名唯一球队，且赛事标题能确认双方时才映射。
+ # Yes/No 只有问题或 groupItemTitle 明确点名唯一球队，且赛事标题能确认双方时才映射。
  values=settled_outcome_prices(m)
  if values is None:return None
  outcomes=[str(x).strip() for x in arr(m.get("outcomes"))]
@@ -145,14 +148,15 @@ def settled_team_prices(m):
   by_team={outcome_keys[0]:values[0],outcome_keys[1]:values[1]}
   return (by_team[ka],by_team[kb]) if set(by_team)=={ka,kb} else None
  if [x.lower() for x in outcomes] in (["yes","no"],["true","false"]):
+  # 先用市场问题中唯一出现的球队识别 Yes；问题若未明确点名，再用该市场自己的球队分组标题。
   mentioned=team_mentions(m.get("q") or "")
-  if len(mentioned)==1 and next(iter(mentioned)) in (ka,kb):
-   yes_team=next(iter(mentioned))
-   by_team={yes_team:values[0],(kb if yes_team==ka else ka):values[1]}
-   return by_team[ka],by_team[kb]
   group_team=team_key(m.get("groupItemTitle") or "")
-  if group_team in (ka,kb) and str(m.get("sportsMarketType") or "").lower() in ("moneyline","winner","game_winner"):
-   by_team={group_team:values[0],(kb if group_team==ka else ka):values[1]}
+  yes_team=next(iter(mentioned)) if len(mentioned)==1 else None
+  if yes_team not in (ka,kb):yes_team=None
+  if yes_team is None and group_team in (ka,kb) and str(m.get("sportsMarketType") or "").lower() in ("moneyline","winner","game_winner","moneyline_winner"):
+   yes_team=group_team
+  if yes_team in (ka,kb):
+   by_team={yes_team:values[0],(kb if yes_team==ka else ka):values[1]}
    return by_team[ka],by_team[kb]
  return None
 
@@ -218,11 +222,11 @@ async def load():
  try:
   offset=0;closed_total=0
   for page in range(20):
-   batch=await get(G+"/markets",{"tag_id":TAG,"closed":"true","limit":100,"offset":offset,"order":"endDate","ascending":"false"})
+   batch=await get(G+"/markets",{"tag_id":TAG,"closed":"true","limit":500,"offset":offset,"order":"endDate","ascending":"false"})
    if not isinstance(batch,list) or not batch:break
    evs.extend({"title":m.get("question","NBA"),"closed":True,"active":False,"markets":[m]} for m in batch)
    closed_total+=len(batch);offset+=len(batch)
-   if len(batch)<100:break
+   if len(batch)<500:break
   log.info("Direct Gamma closed NBA market scan fetched %d markets in pages",closed_total)
  except Exception as e:log.warning("Direct Gamma closed NBA market scan failed: %s",e)
  found={}
@@ -242,7 +246,7 @@ async def load():
    if not ids or not (has_matchup or explicit_teams):continue
    game_start_at=m.get("gameStartTime") or ev.get("startTime") or ""
    start_at=game_start_at or m.get("startDate") or ev.get("startDate") or ""
-   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"game_start_at":game_start_at,"closed":truthy(m.get("closed")),"active":truthy(m.get("active",True)),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or "","resolutionStatus":m.get("resolutionStatus") or ""}
+   market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"game_start_at":game_start_at,"closed":truthy(m.get("closed")),"active":truthy(m.get("active",True)),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or "","resolutionStatus":m.get("resolutionStatus") or "","conditionId":m.get("conditionId") or "","gameId":m.get("gameId") or ev.get("gameId") or "","teamAID":m.get("teamAID") or "","teamBID":m.get("teamBID") or ""}
    if market_is_ended(market):
     key=str(market.get("id") or market["yes"])
     closed_found[key]=market
@@ -402,7 +406,7 @@ def schedule_rich_blocks(day,label,offset,part,total):
   tokens=line.split()
   if not tokens:return {"type":"heading","size":2,"text":"—"}
   if len(tokens)==1:return {"type":"heading","size":2,"text":tokens[0]}
-  result_mark=tokens[-1] if tokens[-1] in ("🏆","❌","✅","➖") else ""
+  result_mark=tokens[-1] if tokens[-1]=="🏆" else ""
   if result_mark:tokens=tokens[:-1]
   price=tokens[-1] if len(tokens)>1 else "—"
   animal=tokens[0]
@@ -525,16 +529,19 @@ def detail_rich_blocks(m,prices,return_day,return_offset):
  vol="$"+format(m.get("vol") or 0,",.0f")
  liq="$"+format(m.get("liq") or 0,",.0f")
  return [
-  {"type":"heading","text":"🏀 PM NBA · 详情","size":3},
+  {"type":"heading","text":"🏀 PM NBA · 比赛详情","size":3},
   {"type":"paragraph","text":[{"type":"bold","text":top}," · 北京时间 · ",state]},
+  {"type":"divider"},
+  {"type":"heading","text":"比赛双方","size":2},
   row_a,
   row_b,
+  {"type":"divider"},
   {"type":"paragraph","text":[{"type":"bold","text":"24小时成交量"},"  "+vol]},
   {"type":"paragraph","text":[{"type":"bold","text":"市场流动性"},"  "+liq]},
   {"type":"paragraph","text":[{"type":"url","text":"打开 PM 市场","url":f"https://polymarket.com/event/{m.get('slug','')}"}]},
   {"type":"buttons","buttons":[
-   {"text":"↻ 刷新","callback_data":refresh_data,"style":"primary"},
-   {"text":"↩ 返回","callback_data":back_data}
+   {"text":"刷新","callback_data":refresh_data,"style":"primary"},
+   {"text":"返回","callback_data":back_data}
   ]}
  ]
 
@@ -581,8 +588,8 @@ def detail_fallback(m,prices):
 def detail_fallback_markup(m,return_day,return_offset):
  market_key=str(m.get("id") or m.get("yes") or "")
  return InlineKeyboardMarkup([[
-  InlineKeyboardButton("🔄 刷新赔率",callback_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"),
-  InlineKeyboardButton("↩️ 返回赛程",callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
+  InlineKeyboardButton("刷新",callback_data=f"p:detail:refresh:{market_key}:{return_day}:{int(return_offset)}"),
+  InlineKeyboardButton("返回",callback_data=f"p:detail:back:{return_day}:{int(return_offset)}")
  ]])
 
 async def rich_edit_loading(message):
@@ -708,7 +715,7 @@ async def panel_action(u,c):
       outcomes=arr(raw.get("outcomes"));tokens=arr(raw.get("clobTokenIds"))
       if len(tokens)>=2 and len(outcomes)>=2:
        question=raw.get("question") or ""
-       market={"title":question,"q":question,"slug":raw.get("slug") or "","yes":str(tokens[0]),"no":str(tokens[1]),"outcomes":outcomes,"outcomePrices":arr(raw.get("outcomePrices")),"id":str(raw.get("id") or market_key),"vol":float(raw.get("volume24hr") or 0),"liq":float(raw.get("liquidityNum") or raw.get("liquidity") or 0),"start_at":raw.get("gameStartTime") or raw.get("startDate") or raw.get("endDate") or "","closed":truthy(raw.get("closed")),"active":truthy(raw.get("active",True)),"description":raw.get("description") or "","groupItemTitle":raw.get("groupItemTitle") or "","umaResolutionStatus":raw.get("umaResolutionStatus") or ""}
+       market={"title":raw.get("events",[{}])[0].get("title") or question,"q":question,"slug":raw.get("slug") or "","yes":str(tokens[0]),"no":str(tokens[1]),"outcomes":outcomes,"outcomePrices":arr(raw.get("outcomePrices")),"id":str(raw.get("id") or market_key),"vol":float(raw.get("volume24hr") or raw.get("volume24hrClob") or 0),"liq":float(raw.get("liquidityNum") or raw.get("liquidityClob") or raw.get("liquidity") or 0),"start_at":raw.get("gameStartTime") or raw.get("startDate") or raw.get("endDate") or "","game_start_at":raw.get("gameStartTime") or "","closed":truthy(raw.get("closed")),"active":truthy(raw.get("active",True)),"description":raw.get("description") or "","groupItemTitle":raw.get("groupItemTitle") or "","sportsMarketType":raw.get("sportsMarketType") or "","umaResolutionStatus":raw.get("umaResolutionStatus") or "","resolutionStatus":raw.get("resolutionStatus") or "","conditionId":raw.get("conditionId") or "","gameId":raw.get("gameId") or ""}
        log.info("Directly recovered market %s from Gamma; closed=%s outcomes=%s prices=%s",market_key,market["closed"],outcomes,market["outcomePrices"])
      except Exception as e:log.warning("Direct Gamma market recovery failed for %s: %s",market_key,e)
     if not market:
@@ -916,15 +923,15 @@ async def today(u,c,edit=False,page_offset=0):
     if settled is not None:
      price_map={team_key(team_names(m)[0]):settled[0],team_key(team_names(m)[1]):settled[1]}
      away_value=price_map.get(away);home_value=price_map.get(home)
-     away_mark="🏆" if away_value==1.0 else "❌"
-     home_mark="🏆" if home_value==1.0 else "❌"
-     line=f"{away_name}  {fmt(away_value)} {away_mark}\n{home_name}  {fmt(home_value)} {home_mark}"
+     away_mark=" 🏆" if away_value==1.0 else ""
+     home_mark=" 🏆" if home_value==1.0 else ""
+     line=f"{away_name}  {fmt(away_value)}{away_mark}\n{home_name}  {fmt(home_value)}{home_mark}"
     elif status=="settlement_pending":
      line=f"{away_name}  待结算\n{home_name}  待结算"
     elif hs is not None and aws is not None:
-     away_mark="✅" if aws>hs else ("❌" if aws<hs else "➖")
-     home_mark="✅" if hs>aws else ("❌" if hs<aws else "➖")
-     line=f"{away_name}  {aws} {away_mark}\n{home_name}  {hs} {home_mark}"
+     away_mark=" 🏆" if aws>hs else ""
+     home_mark=" 🏆" if hs>aws else ""
+     line=f"{away_name}  {aws}{away_mark}\n{home_name}  {hs}{home_mark}"
     else:
      line=team_row(away_name,'比分暂缺')+'\n'+team_row(home_name,'—')
     end_label="🏁 PM 已结算" if status=="finished" else "⚪ PM 市场已关闭 · 结果待确认"
@@ -1125,8 +1132,8 @@ async def show_day(u,day_offset,edit=False,page_offset=0):
     if settled is not None:
      ma,mb=team_names(m);price_map={team_key(ma):settled[0],team_key(mb):settled[1]}
      a_now=price_map.get(away);h_now=price_map.get(home)
-     mark_a="🏆" if a_now==1.0 else "❌"
-     mark_h="🏆" if h_now==1.0 else "❌"
+     mark_a="🏆" if a_now==1.0 else ""
+     mark_h="🏆" if h_now==1.0 else ""
    elif status=="settlement_pending":
     a_now=h_now=None
    price_a="待结算" if status=="settlement_pending" else fmt(a_now)
