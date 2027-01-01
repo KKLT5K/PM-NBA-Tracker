@@ -111,11 +111,14 @@ def game_elapsed(m,now=None):
   return None
 
 def market_game_state(m,now=None):
- # 比赛时段优先于 PM 市场关闭状态：开赛后 165 分钟内一律按进行中处理。
+ # 比赛状态只服从 Polymarket：正式 resolution 优先，其次市场关闭；不以开赛后经过分钟数覆盖 PM 状态。
+ # 已正式结算：必须能把 PM 最终价格可靠映射到两支球队。
+ if settled_team_prices(m) is not None:return "finished"
+ # PM 市场关闭/停止交易但未核实正式结算：明确显示结算中，不推测胜负。
+ if market_is_ended(m):return "settlement_pending"
+ # 只有市场仍开放时，才用 PM 赛事开赛时间区分未开始/进行中。
  elapsed=game_elapsed(m,now)
  if elapsed is None:
-  # 开赛时间缺失时不拿 closed 猜测比赛结束；但 Gamma 明确 resolved/UMA settled 且球队映射完整，可直接展示正式结果。
-  if settled_team_prices(m) is not None:return "finished"
   try:
    display_start=datetime.fromisoformat(str(m.get("start_at") or "").replace("Z","+00:00"))
    if display_start.tzinfo is None:display_start=display_start.replace(tzinfo=timezone.utc)
@@ -124,13 +127,7 @@ def market_game_state(m,now=None):
    return "scheduled" if current.astimezone(timezone.utc)<display_start.astimezone(timezone.utc) else "inprogress"
   except Exception:
    return "unknown"
- if elapsed<timedelta(0):return "scheduled"
- if elapsed<timedelta(minutes=165):return "inprogress"
- if settled_team_prices(m) is not None:return "finished"
- if market_is_ended(m):
-  return "settlement_pending"
- # PM 市场仍开放时，不能仅凭经过时间宣布比赛结束。
- return "inprogress"
+ return "scheduled" if elapsed<timedelta(0) else "inprogress"
 
 def settled_team_prices(m):
  # 只读取 Polymarket 明确标记为 resolved/settled 的最终结果。
@@ -161,15 +158,9 @@ def settled_team_prices(m):
  return None
 
 def schedule_game_is_finished(m,prices,now,start_at=None):
- # 有 PM 市场时，市场关闭也必须等到比赛时段结束后才可从赛程移除。
- # 市场仍开放时，不凭时间或空盘口误删可能仍在进行的比赛。
- source=m or {"start_at":start_at or ""}
- elapsed=game_elapsed(source,now)
- if elapsed is None:return False
- if m:
-  if not market_is_ended(m):return False
-  return elapsed>=timedelta(minutes=165)
- return elapsed>=timedelta(minutes=165)
+ # 只依据 PM 官方市场状态过滤；没有 PM 市场记录时绝不靠经过时间猜测比赛结束。
+ if not m:return False
+ return settled_team_prices(m) is not None or market_is_ended(m)
 async def schedule_source(day,allow_market_fallback=True):
  # 赛程唯一数据源：Polymarket Gamma 市场；不请求任何第三方体育赛程或比分接口。
  tz=ZoneInfo("Asia/Shanghai");now=datetime.now(tz);events={}
