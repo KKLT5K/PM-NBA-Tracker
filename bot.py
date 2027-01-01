@@ -199,6 +199,40 @@ async def schedule_source(day,allow_market_fallback=True):
  else:log.info("No Polymarket NBA markets for Beijing date %s",day)
  return events
 
+async def hydrate_settlement_from_data_api(m):
+ # Gamma 状态缺失或映射不全时，使用 Polymarket 官方 Data API 的 resolution + token references 二次核验。
+ condition=str(m.get("conditionId") or "").strip()
+ if not condition:return False
+ try:
+  resolution=await get("https://data-api.polymarket.com/v2/resolutions",{"condition":condition})
+  rows=resolution.get("data",[]) if isinstance(resolution,dict) else []
+  if not any(str(row.get("status") or "").lower()=="resolved" for row in rows if isinstance(row,dict)):
+   return False
+  tokens=await get("https://data-api.polymarket.com/v2/tokens",{"condition":condition})
+  token_rows=tokens.get("data",[]) if isinstance(tokens,dict) else []
+  by_id={}
+  for row in token_rows:
+   if not isinstance(row,dict) or not row.get("resolved"):continue
+   token_id=str(row.get("token_id") or "")
+   raw_price=row.get("final_price")
+   try:value=float(raw_price)
+   except (TypeError,ValueError):continue
+   if token_id and 0<=value<=1:by_id[token_id]=value
+  yes_id=str(m.get("yes") or "");no_id=str(m.get("no") or "")
+  if yes_id not in by_id or no_id not in by_id:return False
+  p0,p1=by_id[yes_id],by_id[no_id]
+  if abs(p0+p1-1.0)>0.01:return False
+  m["outcomePrices"]=[p0,p1]
+  m["resolutionStatus"]="resolved"
+  m["dataApiResolved"]=True
+  log.info("Data API verified settlement market=%s condition=%s final_prices=(%s,%s)",
+   m.get("id"),condition[:14],p0,p1)
+  return True
+ except Exception as e:
+  log.warning("Data API settlement verification failed market=%s condition=%s: %s",
+   m.get("id"),condition[:14],e)
+  return False
+
 async def load():
  global MARKETS,SETTLED_MARKETS,CLOSED_MARKETS
  evs=[]
@@ -253,10 +287,20 @@ async def load():
     if settled_team_prices(market) is not None:settled_found[key]=market
     continue
    found[str(ids[0])]=market
+ # 对 Gamma 没有完整标记的关闭市场，逐个向 Polymarket Data API 核验正式 resolution 和 token final_price。
+ unresolved=[m for m in closed_found.values() if settled_team_prices(m) is None and m.get("conditionId")]
+ sem=asyncio.Semaphore(8)
+ async def verify_one(m):
+  async with sem:
+   await hydrate_settlement_from_data_api(m)
+ await asyncio.gather(*(verify_one(m) for m in unresolved),return_exceptions=True)
+ for key,market in closed_found.items():
+  if settled_team_prices(market) is not None:settled_found[key]=market
  MARKETS=list(found.values())[:500]
  SETTLED_MARKETS=settled_found
  CLOSED_MARKETS=closed_found
- log.info("Loaded %d active, %d closed and %d explicitly settled Polymarket NBA winner markets",len(MARKETS),len(CLOSED_MARKETS),len(SETTLED_MARKETS))
+ log.info("Loaded %d active, %d closed and %d explicitly settled Polymarket NBA winner markets (%d checked via Data API)",
+  len(MARKETS),len(CLOSED_MARKETS),len(SETTLED_MARKETS),len(unresolved))
 
 async def polymarket_display_price(token):
  """Fetch a fresh CLOB order book; never substitute Gamma snapshots."""
