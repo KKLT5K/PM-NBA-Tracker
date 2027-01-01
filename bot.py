@@ -11,7 +11,7 @@ log=logging.getLogger("nba-bot"); HTTP=None; MARKETS=[]; SETTLED_MARKETS={}; CLO
 
 ALIASES={"掘金":"nuggets","金":"nuggets","丹佛":"nuggets","nuggets":"nuggets","开拓者":"trail blazers","开拓":"trail blazers","波特兰":"trail blazers","blazers":"trail blazers","湖人":"lakers","湖":"lakers","快船":"clippers","勇士":"warriors","太阳":"suns","独行侠":"mavericks","火箭":"rockets","马刺":"spurs","雷霆":"thunder","森林狼":"timberwolves","灰熊":"grizzlies","熊":"grizzlies","鹈鹕":"pelicans","国王":"kings","爵士":"jazz","雄鹿":"bucks","凯尔特人":"celtics","尼克斯":"knicks","篮网":"nets","76人":"76ers","76":"76ers","7":"76ers","人":"76ers","骑士":"cavaliers","步行者":"pacers","活塞":"pistons","公牛":"bulls","老鹰":"hawks","热火":"heat","魔术":"magic","黄蜂":"hornets","奇才":"wizards","猛龙":"raptors","奇":"wizards","凯":"celtics","勇":"warriors","船":"clippers","牛":"bulls","网":"nets","鹿":"bucks","雷":"thunder","狼":"timberwolves","侠":"mavericks","火":"rockets","刺":"spurs","鹰":"hawks","热":"heat","魔":"magic","蜂":"hornets","龙":"raptors","王":"kings","爵":"jazz","步":"pacers","活":"pistons","骑":"cavaliers","尼":"knicks","鹈":"pelicans"}
 CN={"nuggets":"掘金","trail blazers":"开拓者","blazers":"开拓者","lakers":"湖人","clippers":"快船","warriors":"勇士","suns":"太阳","mavericks":"独行侠","rockets":"火箭","spurs":"马刺","thunder":"雷霆","timberwolves":"森林狼","grizzlies":"灰熊","pelicans":"鹈鹕","kings":"国王","jazz":"爵士","bucks":"雄鹿","celtics":"凯尔特人","knicks":"尼克斯","nets":"篮网","76ers":"76人","cavaliers":"骑士","pacers":"步行者","pistons":"活塞","bulls":"公牛","hawks":"老鹰","heat":"热火","magic":"魔术","hornets":"黄蜂","wizards":"奇才","raptors":"猛龙"}
-EX=re.compile(r"spread|\bo/?u\b|over/under|total points|player|rebounds|assists|3-pointers|quarter|first half|team total|handicap|overtime|\b1h\b|\b2h\b|1st half|2nd half|first-half|second-half|half time|halftime|odd\s*/\s*even|even\s*/\s*odd|odd\s+or\s+even|total score|winning margin|margin of victory|race to|first basket|first team to score|game total|points total|highest scoring",re.I)
+EX=re.compile(r"spread|\bo/?u\b|over/under|total points|player|rebounds|assists|3-pointers|quarter|first half|team total|handicap|overtime|\b1h\b|\b2h\b|1st half|2nd half|first-half|second-half|half time|halftime|odd\s*/\s*even|even\s*/\s*odd|odd\s+or\s+even|total score|winning margin|margin of victory|exact\\s+margin|exact\\s+score|correct\\s+score|race to|first basket|first team to score|game total|points total|highest scoring",re.I)
 async def get(url,p=None):
  async with HTTP.get(url,params=p) as r:r.raise_for_status();return await r.json()
 def arr(x):
@@ -1243,14 +1243,18 @@ async def search(u,c):
   await today(u,c);return
  if raw in ("明天","明日","明天比赛","明天赛程","明日赛程","明日比赛","明天比赛列表","明日比赛列表","赛程","比赛目录"):
   await tomorrow(u,c);return
- q=alias(raw);qkey=team_key(q);await load()
+ q=alias(raw);qkey=team_key(q)
+ # 搜索只读取启动/刷新后已加载的 PM 快照；不在用户请求路径同步扫描历史关闭市场并逐条调用 Data API。
+ log.info("Team search received raw=%r normalized=%r active=%d closed=%d settled=%d",raw,qkey,len(MARKETS),len(CLOSED_MARKETS),len(SETTLED_MARKETS))
  # 只按标准化后的球队 key 精确匹配双方，不能在整段标题里做子字符串搜索。
  hits=[]
- # 球队文本搜索同时覆盖正式结算市场；未明确结算的 closed 市场不显示胜负。
- for m in list(MARKETS)+list(CLOSED_MARKETS.values()):
+ # 正式结算市场属于关闭市场集合；按市场 ID 去重。
+ search_markets={str(m.get("id") or m.get("yes")):m for m in list(MARKETS)+list(CLOSED_MARKETS.values())+list(SETTLED_MARKETS.values())}
+ for m in search_markets.values():
   a,b=team_names(m);ka,kb=team_key(a),team_key(b)
   if qkey in (ka,kb) and ka in ANIMALS and kb in ANIMALS and ka!=kb:
    hits.append(m)
+ log.info("Team search matched raw=%r normalized=%r hits=%d",raw,qkey,len(hits))
  if not hits:await u.message.reply_text(f"暂时没有找到“{raw}”对应的胜负大盘。");return
  # 结果严格按：未结束且已开赛（视为进行中）→ 北京时间今天未开赛 → 明天 → 后天及以后。
  # 是否结束只认 Polymarket closed/active 状态，不再用“开赛超过 N 小时”粗暴过滤。
