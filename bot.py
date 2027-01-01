@@ -274,6 +274,11 @@ async def load():
    ids=arr(m.get("clobTokenIds"));out=arr(m.get("outcomes"))
    if not ids and isinstance(m.get("tokens"),list):ids=[x.get("token_id") for x in m["tokens"]];out=[x.get("outcome") for x in m["tokens"]]
    event_title=ev.get("title") or ev.get("name") or title
+   linked_events=m.get("events") or []
+   linked_title=next((str(x.get("title") or "").strip() for x in linked_events if isinstance(x,dict) and x.get("title")), "")
+   # 直接扫描单个关闭市场时，外层 event.title 可能只是 question；优先取 Gamma 市场关联的真实赛事标题。
+   if linked_title and (not event_title or str(event_title).strip()==str(q).strip() or str(event_title).strip().lower()=="nba"):
+    event_title=linked_title
    matchup_text=str(q)+" "+str(event_title)
    has_matchup=bool(re.search(r"\bvs\.?|\bv\s",matchup_text,re.I))
    explicit_teams=len(out)>1 and all(team_key(x) in ANIMALS for x in out[:2]) and team_key(out[0])!=team_key(out[1])
@@ -283,10 +288,22 @@ async def load():
    market={"title":title,"q":q,"slug":m.get("slug") or ev.get("slug",""),"yes":str(ids[0]),"no":str(ids[1]) if len(ids)>1 else "","outcomes":out,"outcomePrices":arr(m.get("outcomePrices")),"id":str(m.get("id") or ""),"vol":float(m.get("volume24hr") or m.get("volume24h") or 0),"liq":float(m.get("liquidity") or 0),"start_at":start_at,"game_start_at":game_start_at,"closed":truthy(m.get("closed")),"active":truthy(m.get("active",True)),"description":m.get("description") or "","groupItemTitle":m.get("groupItemTitle") or "","sportsMarketType":m.get("sportsMarketType") or "","umaResolutionStatus":m.get("umaResolutionStatus") or "","resolutionStatus":m.get("resolutionStatus") or "","conditionId":m.get("conditionId") or "","gameId":m.get("gameId") or ev.get("gameId") or "","teamAID":m.get("teamAID") or "","teamBID":m.get("teamBID") or ""}
    if market_is_ended(market):
     key=str(market.get("id") or market["yes"])
-    closed_found[key]=market
-    if settled_team_prices(market) is not None:settled_found[key]=market
+    existing=closed_found.get(key)
+    if existing:
+     old_a,old_b=team_names(existing);new_a,new_b=team_names(market)
+     old_valid=team_key(old_a) in ANIMALS and team_key(old_b) in ANIMALS and team_key(old_a)!=team_key(old_b)
+     new_valid=team_key(new_a) in ANIMALS and team_key(new_b) in ANIMALS and team_key(new_a)!=team_key(new_b)
+     # 同一市场重复扫描时，禁止较差的单条问题记录覆盖已有完整对阵。
+     if old_valid and not new_valid:
+      market["title"]=existing.get("title") or market.get("title")
+     else:
+      closed_found[key]=market
+    else:
+     closed_found[key]=market
     continue
    found[str(ids[0])]=market
+ # 每次完整重建正式结算集合，避免重复扫描时残留旧映射。
+ settled_found={}
  # 对 Gamma 没有完整标记的关闭市场，逐个向 Polymarket Data API 核验正式 resolution 和 token final_price。
  unresolved=[m for m in closed_found.values() if settled_team_prices(m) is None and m.get("conditionId")]
  sem=asyncio.Semaphore(8)
