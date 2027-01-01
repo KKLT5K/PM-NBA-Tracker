@@ -244,16 +244,17 @@ async def load():
     evs.extend(e for e in batch if "nba" in str(e.get("title","")).lower() or "basketball" in str(e.get("slug","")).lower())
    except Exception as e:log.warning("NBA fallback event lookup: %s",e)
  # 单场比赛可能仍属于未关闭的 event，因此分页扫描已关闭的 NBA markets。
- # Gamma 实际返回数量可能小于请求 limit，按实际条数推进 offset，避免只拿到第一页。
+ # Gamma /markets 实际单页上限为 100；请求 500 也只会返回 100。
+ # 必须按 100 条继续翻页，不能把第一页不足 500 条误判为扫描结束。
  try:
-  offset=0;closed_total=0
-  for page in range(20):
-   batch=await get(G+"/markets",{"tag_id":TAG,"closed":"true","limit":500,"offset":offset,"order":"endDate","ascending":"false"})
+  offset=0;closed_total=0;page_size=100;pages=0
+  for page in range(50):
+   batch=await get(G+"/markets",{"tag_id":TAG,"closed":"true","limit":page_size,"offset":offset,"order":"endDate","ascending":"false"})
    if not isinstance(batch,list) or not batch:break
    evs.extend({"title":m.get("question","NBA"),"closed":True,"active":False,"markets":[m]} for m in batch)
-   closed_total+=len(batch);offset+=len(batch)
-   if len(batch)<500:break
-  log.info("Direct Gamma closed NBA market scan fetched %d markets in pages",closed_total)
+   closed_total+=len(batch);offset+=len(batch);pages=page+1
+   if len(batch)<page_size:break
+  log.info("Direct Gamma closed NBA market scan fetched %d markets across %d pages",closed_total,pages)
  except Exception as e:log.warning("Direct Gamma closed NBA market scan failed: %s",e)
  found={}
  settled_found={}
